@@ -23,6 +23,13 @@ export function update(state: GameState, input: StepInput, dt: number): GameStat
     if (!wasPressed(input, 'flap')) return next;
     next = { ...next, status: 'playing' };
   }
+
+  // Esc toggles game-level pause; it takes effect the same step it is pressed,
+  // so a paused step runs no gameplay systems and a resumed step runs them right away.
+  if (next.status === 'playing' && wasPressed(input, 'pause')) {
+    next = { ...next, paused: !next.paused };
+  }
+
   if (next.status !== 'playing' || next.paused) return next;
 
   next = movement(next, input, dt);

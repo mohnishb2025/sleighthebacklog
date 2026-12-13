@@ -1,5 +1,5 @@
 /** Abstract game actions. Keys are mapped to these in src/input.ts. */
-export type Action = 'flap' | 'restart';
+export type Action = 'flap' | 'restart' | 'pause';
 
 /** Input for one fixed update. */
 export interface StepInput {
