@@ -34,6 +34,8 @@ export interface Config {
   elvesFile: string;
   /** Lease requested on claim and renew, e.g. `15m`. */
   claimLease: string;
+  /** `MARKET=off` gives every toy to Holly without quotes (baseline mode). */
+  market: 'on' | 'off';
   timeouts: Timeouts;
 }
 
@@ -51,6 +53,7 @@ export const ENV_VARS = {
   droidPath: 'HEAD_ELF_DROID_PATH',
   elvesFile: 'HEAD_ELF_ELVES_FILE',
   claimLease: 'HEAD_ELF_CLAIM_LEASE',
+  market: 'MARKET',
   droidMs: 'HEAD_ELF_DROID_TIMEOUT_MS',
   installMs: 'HEAD_ELF_INSTALL_TIMEOUT_MS',
   testMs: 'HEAD_ELF_TEST_TIMEOUT_MS',
@@ -97,6 +100,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     droidPath: text(env, ENV_VARS.droidPath, defaultDroidPath()),
     elvesFile: path.resolve(text(env, ENV_VARS.elvesFile, path.join(PACKAGE_ROOT, 'elves.json'))),
     claimLease: text(env, ENV_VARS.claimLease, '15m'),
+    market: text(env, ENV_VARS.market, 'on').toLowerCase() === 'off' ? 'off' : 'on',
     timeouts: {
       droidMs: int(env, ENV_VARS.droidMs, 20 * 60_000),
       installMs: int(env, ENV_VARS.installMs, 10 * 60_000),

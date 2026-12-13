@@ -27,6 +27,16 @@ export interface PipelineOptions {
   signal?: AbortSignal;
   /** Fail (not release) the task even when the error came before the droid started. */
   failOnEarlyError?: boolean;
+  /** The bid that won this task in the elf market, when there was one. */
+  bid?: WinningBid | null;
+  market?: 'on' | 'off';
+}
+
+export interface WinningBid {
+  elf: string;
+  gold: number;
+  confidence: number;
+  plan?: string;
 }
 
 export type PipelineStatus = 'completed' | 'failed' | 'error' | 'claim_lost' | 'aborted';
@@ -56,6 +66,8 @@ export interface PreviewPayload {
   modelId: string;
   durationMs: number;
   droidUsage: unknown;
+  bid: { elf: string; gold: number; confidence: number } | null;
+  market: 'on' | 'off';
 }
 
 class ClaimLostError extends Error {
@@ -348,6 +360,7 @@ export function formatPrBody(ctx: {
   build?: CheckResult;
   sha?: string;
   diffStat?: string;
+  bid?: WinningBid | null;
 }): string {
   const { wish, elf } = ctx;
   return [
@@ -360,6 +373,7 @@ export function formatPrBody(ctx: {
     [
       `- Elf: ${elf.name} (\`${elf.profile}\`), model \`${elf.droidModelId}\``,
       `- Attempt: ${ctx.attempt}`,
+      ctx.bid ? `- Winning bid: ${ctx.bid.elf}, ${ctx.bid.gold} gold, confidence ${ctx.bid.confidence.toFixed(2)}${ctx.bid.plan ? `, plan: ${ctx.bid.plan}` : ''}` : '',
       ctx.sha ? `- Commit: ${ctx.sha}` : '',
       ctx.diffStat ? `- Diff: ${ctx.diffStat}` : '',
       `- ${checkLine('Tests (`pnpm --filter sleigh-run test`)', ctx.tests)}`,
@@ -393,6 +407,7 @@ async function openOrUpdatePr(ctx: Ctx): Promise<void> {
     build: ctx.build,
     sha: ctx.sha,
     diffStat: ctx.diffStat,
+    bid: ctx.opts.bid,
   });
   const bodyFile = path.join(ctx.scratch, 'pr-body.md');
   const existing = await ctx.gh.findOpenPr(ctx.branch);
@@ -453,6 +468,8 @@ async function announcePreview(ctx: Ctx): Promise<PreviewPayload> {
     modelId: elf.droidModelId,
     durationMs: Date.now() - ctx.startedAt,
     droidUsage: ctx.droid?.usage ?? null,
+    bid: ctx.opts.bid ? { elf: ctx.opts.bid.elf, gold: ctx.opts.bid.gold, confidence: ctx.opts.bid.confidence } : null,
+    market: ctx.opts.market ?? ctx.deps.config.market,
   };
   const headline = ctx.previewUrl
     ? `${elf.name}'s build is up: ${ctx.previewUrl}`

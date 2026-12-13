@@ -39,6 +39,7 @@ export interface BoardMessage {
   labels: Record<string, string>;
   by: { actor: string | null; profile: string | null };
   task: BoardTask | null;
+  createdAt: string | null;
 }
 
 export interface BoardThread {
@@ -139,6 +140,7 @@ export function toMessage(raw: unknown): BoardMessage | null {
     labels,
     by: { actor: str(by.actor), profile: str(by.profile) },
     task,
+    createdAt: str(raw.createdAt),
   };
 }
 
@@ -193,6 +195,24 @@ export interface ProfileOption {
 export interface ReplyOptions extends ProfileOption {
   labels?: Record<string, string>;
   attach?: string[];
+}
+
+export interface ListTasksOptions {
+  state?: string;
+  label?: string;
+  limit?: number;
+}
+
+/** Task roots from `vercel board tasks <channel> --json` (`{ tasks: [{ message, replies }] }`), oldest first. */
+export function parseTaskList(payload: unknown): BoardMessage[] {
+  const entries: unknown[] = Array.isArray(payload) ? payload : isRecord(payload) && Array.isArray(payload.tasks) ? payload.tasks : [];
+  const tasks = entries
+    .map((e) => (isRecord(e) && isRecord(e.message) ? toMessage(e.message) : toMessage(e)))
+    .filter((m): m is BoardMessage => m !== null);
+  return tasks
+    .map((t, i) => ({ t, i, at: t.createdAt ? Date.parse(t.createdAt) : NaN }))
+    .sort((a, b) => (Number.isNaN(a.at) || Number.isNaN(b.at) || a.at === b.at ? a.i - b.i : a.at - b.at))
+    .map((x) => x.t);
 }
 
 export interface ClaimReadyOptions {
@@ -308,6 +328,17 @@ export class Board {
       if (err instanceof BoardError && NOTHING_READY.test(err.reason)) return null;
       throw err;
     }
+  }
+
+  async listTasks(channel: string, opts: ListTasksOptions = {}): Promise<BoardMessage[]> {
+    const args = [
+      'tasks',
+      channel,
+      ...(opts.state ? ['--state', opts.state] : []),
+      ...(opts.label ? ['--label', opts.label] : []),
+      ...(opts.limit ? ['--limit', String(opts.limit)] : []),
+    ];
+    return parseTaskList(await this.call(args));
   }
 
   async renew(id: string, opts: ProfileOption & { lease?: string } = {}): Promise<void> {
