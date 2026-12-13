@@ -212,18 +212,44 @@ export function createBoardRunner(execFn: ExecFn, scope: string | null): BoardRu
     });
 }
 
+const TRANSIENT_TEXT = /ECONNRESET|ETIMEDOUT|ECONNREFUSED|EAI_AGAIN|socket hang up|fetch failed|network|TLS|5\d\d /i;
+
+/** True for failures worth retrying: timeouts and network-level errors, never task-state errors. */
+export function isTransientBoardError(err: unknown): boolean {
+  if (!(err instanceof BoardError)) return false;
+  if (err.reason === 'timeout') return true;
+  return err.reason === 'cli_error' && TRANSIENT_TEXT.test(err.message);
+}
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
 export class Board {
   private readonly runner: BoardRunner;
   private readonly timeoutMs: number;
   private readonly lease: string | undefined;
+  private readonly retryDelaysMs: number[];
 
-  constructor(runner: BoardRunner, options: { timeoutMs?: number; lease?: string } = {}) {
+  constructor(runner: BoardRunner, options: { timeoutMs?: number; lease?: string; retryDelaysMs?: number[] } = {}) {
     this.runner = runner;
-    this.timeoutMs = options.timeoutMs ?? 120_000;
+    this.timeoutMs = options.timeoutMs ?? 45_000;
     this.lease = options.lease;
+    this.retryDelaysMs = options.retryDelaysMs ?? [3_000, 8_000];
   }
 
+  /** Runs one CLI call, retrying timeouts and network errors (one try per entry in `retryDelaysMs`, plus the first). */
   private async call(args: string[], opts: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<unknown> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this.callOnce(args, opts);
+      } catch (err) {
+        const delay = this.retryDelaysMs[attempt];
+        if (delay === undefined || !isTransientBoardError(err) || opts.signal?.aborted) throw err;
+        await sleep(delay);
+      }
+    }
+  }
+
+  private async callOnce(args: string[], opts: { timeoutMs?: number; signal?: AbortSignal }): Promise<unknown> {
     const res = await this.runner([...args, '--json'], { timeoutMs: opts.timeoutMs ?? this.timeoutMs, signal: opts.signal });
     if (res.aborted) throw new BoardError('aborted', 'Board call was stopped');
     if (res.timedOut) throw new BoardError('timeout', `Board call timed out: vercel board ${args[0] ?? ''} ${args[1] ?? ''}`.trim());

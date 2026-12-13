@@ -28,8 +28,9 @@ Usage: pnpm head-elf <command> [options]
 
 Commands:
   seed                         Create the first 3 catalog cards (build + playtest pairs)
-  wish --title <t> --skill <gameplay|ui|fx> --criteria <c> [--criteria <c> ...] [--details <d>]
-                               Create one build + playtest pair
+  wish --title <t> --skill <gameplay|ui|fx> --criteria <c> [--criteria <c> ...] [--details <d>] [--resume-from <buildTaskId>]
+                               Create one build + playtest pair; --resume-from reuses that toy's
+                               branch and pushes its earlier work without a new droid run
   once <buildTaskId> [--elf <name>] [--findings <text>]
                                Run the build pipeline for one task
   run [--interval 15] [--elf <name>]
@@ -47,8 +48,14 @@ function makeBoard(config: Config): Board {
   return new Board(createBoardRunner(exec, config.boardScope), { timeoutMs: config.timeouts.boardMs, lease: config.claimLease });
 }
 
-async function createPair(board: Board, channel: string, wish: Wish): Promise<{ build: string; playtest: string; thread: string | null }> {
-  const build = await board.createTask(channel, formatBuildTaskText(wish), buildTaskLabels(wish.skill));
+async function createPair(
+  board: Board,
+  channel: string,
+  wish: Wish,
+  resumeFrom?: string,
+): Promise<{ build: string; playtest: string; thread: string | null }> {
+  const labels = resumeFrom ? { ...buildTaskLabels(wish.skill, 2, resumeFrom), resume: '1' } : buildTaskLabels(wish.skill);
+  const build = await board.createTask(channel, formatBuildTaskText(wish), labels);
   const playtest = await board.createTask(channel, formatPlaytestTaskText(wish, build.id), playtestTaskLabels(build.id));
   await board.setNeeds(playtest.id, [build.id]);
   return { build: build.id, playtest: playtest.id, thread: build.thread };
@@ -71,12 +78,15 @@ async function cmdWish(config: Config, argv: string[]): Promise<number> {
       skill: { type: 'string' },
       criteria: { type: 'string', multiple: true },
       details: { type: 'string' },
+      'resume-from': { type: 'string' },
     },
     strict: true,
   });
   if (!isSkill(values.skill)) throw new Error(`--skill must be one of: ${SKILLS.join(', ')}`);
   const wish = validateWish({ title: values.title, skill: values.skill, criteria: values.criteria ?? [], details: values.details ?? '' });
-  const pair = await createPair(makeBoard(config), config.channel, wish);
+  const resumeFrom = values['resume-from'];
+  if (resumeFrom !== undefined && !/^msg_[0-9a-f-]+_\d+$/.test(resumeFrom)) throw new Error('--resume-from must be a build task ID (msg_..._1)');
+  const pair = await createPair(makeBoard(config), config.channel, wish, resumeFrom);
   console.log(`${wish.title}: build ${pair.build}  playtest ${pair.playtest}  thread ${pair.thread ?? '?'}`);
   return 0;
 }
