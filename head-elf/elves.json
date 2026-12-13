@@ -1,8 +1,20 @@
 [
   {
+    "name": "Tinsel",
+    "profile": "elf-tinsel",
+    "droidModelId": "claude-haiku-4-5-20251001",
+    "tagline": "Quick hands, cheap rates."
+  },
+  {
     "name": "Sprocket",
     "profile": "elf-sprocket",
     "droidModelId": "claude-sonnet-5",
     "tagline": "Steady work, fair price."
+  },
+  {
+    "name": "Holly",
+    "profile": "elf-holly",
+    "droidModelId": "claude-opus-5-5",
+    "tagline": "Expensive. Rarely wrong."
   }
 ]

@@ -10,7 +10,7 @@ export interface Wish {
   skill: Skill;
 }
 
-export type ReplyKind = 'bid' | 'progress' | 'preview' | 'verdict' | 'shipped' | 'payout' | 'retry';
+export type ReplyKind = 'bid' | 'award' | 'progress' | 'preview' | 'verdict' | 'shipped' | 'payout' | 'retry';
 
 /** Board's message text limit. */
 export const MAX_TEXT = 10_000;

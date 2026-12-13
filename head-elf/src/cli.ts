@@ -1,13 +1,14 @@
 import { parseArgs } from 'node:util';
-import { Board, createBoardRunner } from './board.ts';
+import { Board, createBoardRunner, isClaimedBy, type BoardMessage } from './board.ts';
 import { SEED_WISHES } from './catalog.ts';
 import { ENV_VARS, loadConfig, type Config } from './config.ts';
-import { loadElves, pickElf } from './elves.ts';
+import { loadElves, pickElf, type Elf } from './elves.ts';
 import { exec } from './exec.ts';
 import { Git } from './git.ts';
 import { GitHub } from './github.ts';
 import { log, logError } from './log.ts';
-import { runBuildPipeline } from './pipeline.ts';
+import { awardHeadline, awardPayload, bidHeadline, runAuction } from './market.ts';
+import { runBuildPipeline, type WinningBid } from './pipeline.ts';
 import {
   SKILLS,
   buildTaskLabels,
@@ -32,11 +33,16 @@ Commands:
                                Create one build + playtest pair; --resume-from reuses that toy's
                                branch and pushes its earlier work without a new droid run
   once <buildTaskId> [--elf <name>] [--findings <text>]
-                               Run the build pipeline for one task
+                               Run the elf market for one task, then the build pipeline
+                               with the winner; --elf skips bidding
   run [--interval 15] [--elf <name>]
-                               Claim ready build tasks and build them until Ctrl-C
+                               Take the oldest ready build task, run the market, build it,
+                               and repeat until Ctrl-C; --elf skips bidding
+  market <buildTaskId>         Show the quotes and the award for a task; posts nothing
   cleanup                      Remove worktrees whose pull request was merged, or closed with the branch deleted
   help                         Show this help
+
+MARKET=off is baseline mode: Holly gets every toy and no quotes are asked.
 
 Settings can be overridden with these env vars (values are never printed):
 ${Object.values(ENV_VARS)
@@ -123,6 +129,25 @@ function onCtrlC(controller: AbortController): () => void {
   return () => process.off('SIGINT', handler);
 }
 
+interface Assignment {
+  elf: Elf;
+  bid: WinningBid | null;
+  market: 'on' | 'off';
+}
+
+/** Runs the auction for a task (posting bids and the award), or uses the named elf without bidding. */
+async function assign(config: Config, board: Board, elves: Elf[], task: BoardMessage, elfName: string | undefined, signal?: AbortSignal): Promise<Assignment> {
+  if (elfName) return { elf: pickElf(elves, elfName), bid: null, market: config.market };
+  const holder = elves.find((e) => isClaimedBy(task.task, e.profile));
+  if (holder) {
+    log('[market]', `${task.id} is already claimed by ${holder.name}; no auction`);
+    return { elf: holder, bid: null, market: config.market };
+  }
+  const { award } = await runAuction({ config, board, exec, elves }, task, { market: config.market, post: true, signal });
+  const bid = award.bid ? { elf: award.winner.name, gold: award.bid.gold, confidence: award.bid.confidence, plan: award.bid.plan } : null;
+  return { elf: award.winner, bid, market: award.market };
+}
+
 async function cmdOnce(config: Config, argv: string[]): Promise<number> {
   const { values, positionals } = parseArgs({
     args: argv,
@@ -132,13 +157,21 @@ async function cmdOnce(config: Config, argv: string[]): Promise<number> {
   });
   const taskId = positionals[0];
   if (!taskId) throw new Error('Usage: once <buildTaskId>');
-  const elf = pickElf(loadElves(config.elvesFile), values.elf);
+  const elves = loadElves(config.elvesFile);
+  if (values.elf) pickElf(elves, values.elf);
+  const board = makeBoard(config);
   const controller = new AbortController();
   const off = onCtrlC(controller);
   try {
-    const outcome = await runBuildPipeline({ config, board: makeBoard(config), exec, elf }, taskId, {
+    const task = values.elf ? null : (await board.read(taskId)).message;
+    const { elf, bid, market } = task
+      ? await assign(config, board, elves, task, undefined, controller.signal)
+      : { elf: pickElf(elves, values.elf), bid: null, market: config.market };
+    const outcome = await runBuildPipeline({ config, board, exec, elf }, taskId, {
       findings: readFindings(values.findings),
       signal: controller.signal,
+      bid,
+      market,
     });
     console.log(JSON.stringify(outcome));
     return outcome.status === 'completed' ? 0 : 1;
@@ -155,33 +188,53 @@ async function cmdRun(config: Config, argv: string[]): Promise<number> {
   });
   const intervalSec = Number(values.interval);
   if (!Number.isFinite(intervalSec) || intervalSec < 1) throw new Error('--interval must be a number of seconds, at least 1');
-  const elf = pickElf(loadElves(config.elvesFile), values.elf);
+  const elves = loadElves(config.elvesFile);
+  if (values.elf) pickElf(elves, values.elf);
   const board = makeBoard(config);
   const controller = new AbortController();
   const off = onCtrlC(controller);
   const errorsByTask = new Map<string, number>();
-  log('[head-elf]', `${elf.name} (${elf.profile}, ${elf.droidModelId}) is watching ${config.channel}`);
+  const assigned = new Map<string, Assignment>();
+  log(
+    '[head-elf]',
+    `watching ${config.channel} with ${values.elf ? `${pickElf(elves, values.elf).name} only` : `market ${config.market} (${elves.map((e) => e.name).join(', ')})`}`,
+  );
   try {
     while (!controller.signal.aborted) {
-      let taskId: string | null = null;
+      let task: BoardMessage | null = null;
       try {
-        const claimed = await board.claimReady(config.channel, { as: elf.profile, label: 'kind=build', signal: controller.signal });
-        taskId = claimed?.id ?? null;
+        const ready = await board.listTasks(config.channel, { state: 'ready', label: 'kind=build' });
+        task = ready[0] ?? null;
       } catch (err) {
         if (controller.signal.aborted) break;
-        logError('[head-elf]', `claim --ready failed: ${errorMessage(err)}`);
+        logError('[head-elf]', `listing ready build tasks failed: ${errorMessage(err)}`);
       }
-      if (taskId) {
-        log('[head-elf]', `claimed ${taskId}`);
-        const previousErrors = errorsByTask.get(taskId) ?? 0;
-        const outcome = await runBuildPipeline({ config, board, exec, elf }, taskId, {
-          alreadyClaimed: true,
-          signal: controller.signal,
-          failOnEarlyError: previousErrors >= 1,
-        });
-        log('[head-elf]', `${taskId}: ${outcome.status}${outcome.error ? ` (${outcome.error})` : ''}`);
-        if (outcome.status === 'error') errorsByTask.set(taskId, previousErrors + 1);
-        if (outcome.status === 'completed') continue;
+      if (task) {
+        const taskId = task.id;
+        log('[head-elf]', `next ready build task ${taskId}`);
+        let assignment = assigned.get(taskId);
+        if (!assignment) {
+          try {
+            assignment = await assign(config, board, elves, task, values.elf, controller.signal);
+            assigned.set(taskId, assignment);
+          } catch (err) {
+            if (controller.signal.aborted) break;
+            logError('[head-elf]', `${taskId}: auction failed: ${errorMessage(err)}`);
+          }
+        }
+        if (assignment) {
+          const previousErrors = errorsByTask.get(taskId) ?? 0;
+          const outcome = await runBuildPipeline({ config, board, exec, elf: assignment.elf }, taskId, {
+            signal: controller.signal,
+            failOnEarlyError: previousErrors >= 1,
+            bid: assignment.bid,
+            market: assignment.market,
+          });
+          log('[head-elf]', `${taskId}: ${outcome.status}${outcome.error ? ` (${outcome.error})` : ''}`);
+          if (outcome.status === 'error') errorsByTask.set(taskId, previousErrors + 1);
+          if (outcome.status !== 'error' && outcome.status !== 'aborted') assigned.delete(taskId);
+          if (outcome.status === 'completed') continue;
+        }
       }
       try {
         await sleep(intervalSec * 1000, controller.signal);
@@ -196,6 +249,27 @@ async function cmdRun(config: Config, argv: string[]): Promise<number> {
   return 0;
 }
 
+async function cmdMarket(config: Config, argv: string[]): Promise<number> {
+  const { positionals } = parseArgs({ args: argv, options: {}, allowPositionals: true, strict: true });
+  const taskId = positionals[0];
+  if (!taskId) throw new Error('Usage: market <buildTaskId>');
+  const elves = loadElves(config.elvesFile);
+  const board = makeBoard(config);
+  const task = (await board.read(taskId)).message;
+  const { award, quotes, repFallback } = await runAuction({ config, board, exec, elves }, task, { market: config.market, post: false });
+  for (const q of quotes) {
+    console.log(q.bid ? `${bidHeadline(q.elf, q.bid)}: ${q.bid.plan} | risk: ${q.bid.risk}` : `${q.elf.name} does not bid: ${q.error ?? 'no quote'}`);
+  }
+  console.log(awardHeadline(award));
+  console.log(
+    JSON.stringify({
+      ...awardPayload(award),
+      repFallback,
+      quotes: quotes.map((q) => ({ elf: q.elf.name, bid: q.bid, error: q.error ?? null, durationMs: q.durationMs })),
+    }),
+  );
+  return 0;
+}
 async function cmdCleanup(config: Config): Promise<number> {
   const git = new Git(exec, config.timeouts.gitMs);
   const gh = new GitHub(exec, config.repo, config.timeouts.ghMs);
@@ -245,6 +319,8 @@ export async function main(argv: string[]): Promise<number> {
       return cmdOnce(config, rest);
     case 'run':
       return cmdRun(config, rest);
+    case 'market':
+      return cmdMarket(config, rest);
     case 'cleanup':
       return cmdCleanup(config);
     default:
