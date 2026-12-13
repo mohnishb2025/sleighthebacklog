@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Board, isClaimedBy, type BoardMessage } from '../../head-elf/src/board.ts';
+import { Board, isBoardError, isClaimedBy, type BoardMessage } from '../../head-elf/src/board.ts';
 import { extractJson } from '../../head-elf/src/board.ts';
 import type { ExecFn } from '../../head-elf/src/exec.ts';
 import { shortId } from '../../head-elf/src/git.ts';
@@ -148,7 +148,14 @@ export async function playOnce(deps: Deps, playtestTaskId: string, opts: { alrea
   const thread = await board.read(playtestTaskId);
   const t = await resolveTarget(board, thread.message);
   const scope = `${PROFILE} ${shortId(playtestTaskId)}`;
-  if (!opts.alreadyClaimed && !isClaimedBy(thread.message.task, PROFILE)) await board.claim(playtestTaskId, { as: PROFILE });
+  if (!opts.alreadyClaimed && !isClaimedBy(thread.message.task, PROFILE)) {
+    try {
+      await board.claim(playtestTaskId, { as: PROFILE });
+    } catch (err) {
+      // A retried claim whose first try landed reports task_claimed; accept it when the claim is Krampus's.
+      if (!isBoardError(err, 'task_claimed') || !isClaimedBy((await board.read(playtestTaskId)).message.task, PROFILE)) throw err;
+    }
+  }
   log(scope, `claimed; toy ${t.toyId}, build ${t.buildTaskId}, attempt ${t.attempt}`);
 
   const renew = setInterval(() => {

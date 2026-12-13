@@ -79,14 +79,28 @@ async function cmdWish(config: Config, argv: string[]): Promise<number> {
       criteria: { type: 'string', multiple: true },
       details: { type: 'string' },
       'resume-from': { type: 'string' },
+      toy: { type: 'string' },
+      attempt: { type: 'string' },
     },
     strict: true,
   });
   if (!isSkill(values.skill)) throw new Error(`--skill must be one of: ${SKILLS.join(', ')}`);
   const wish = validateWish({ title: values.title, skill: values.skill, criteria: values.criteria ?? [], details: values.details ?? '' });
   const resumeFrom = values['resume-from'];
-  if (resumeFrom !== undefined && !/^msg_[0-9a-f-]+_\d+$/.test(resumeFrom)) throw new Error('--resume-from must be a build task ID (msg_..._1)');
-  const pair = await createPair(makeBoard(config), config.channel, wish, resumeFrom);
+  const taskId = /^msg_[0-9a-f-]+_\d+$/;
+  if (resumeFrom !== undefined && !taskId.test(resumeFrom)) throw new Error('--resume-from must be a build task ID (msg_..._1)');
+  if (values.toy !== undefined && !taskId.test(values.toy)) throw new Error('--toy must be a build task ID (msg_..._1)');
+  const board = makeBoard(config);
+  if (values.toy !== undefined) {
+    // A new attempt on an existing toy: same branch and pull request, with a fresh droid run.
+    const attempt = Number(values.attempt ?? '2');
+    const build = await board.createTask(config.channel, formatBuildTaskText(wish), buildTaskLabels(wish.skill, attempt, values.toy));
+    const playtest = await board.createTask(config.channel, formatPlaytestTaskText(wish, build.id), playtestTaskLabels(build.id, attempt));
+    await board.setNeeds(playtest.id, [build.id]);
+    console.log(`${wish.title} (attempt ${attempt} of toy ${values.toy}): build ${build.id}  playtest ${playtest.id}  thread ${build.thread ?? '?'}`);
+    return 0;
+  }
+  const pair = await createPair(board, config.channel, wish, resumeFrom);
   console.log(`${wish.title}: build ${pair.build}  playtest ${pair.playtest}  thread ${pair.thread ?? '?'}`);
   return 0;
 }

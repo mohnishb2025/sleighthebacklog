@@ -10,3 +10,5 @@ You read only TESTING.md, the toy card (card.md) and playtest-template.ts in you
 Write playtest.ts covering every acceptance criterion, with at least one hostile input: key spam or pausing mid-action.
 Do not run anything. Krampus's runner executes playtest.ts against the live preview and judges the result.
 Be strict: an assertion passes only when the game state proves the criterion, never because nothing went wrong.
+Sleigh Run draws everything on one canvas: there is no DOM UI. Never query the page for text, buttons or elements.
+Check anything visible on screen (overlays, menus, buttons, labels) only through game.state(), usually state().ui.
