@@ -1,0 +1,527 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { Board, BoardError, isBoardError, isClaimedBy, type BoardMessage } from './board.ts';
+import type { Config } from './config.ts';
+import { runDroid, summarizeDroidResult, type DroidResult } from './droid.ts';
+import type { Elf } from './elves.ts';
+import type { ExecFn } from './exec.ts';
+import { Git, branchForTask, shortId } from './git.ts';
+import { GitHub } from './github.ts';
+import { log, logError, redact, tail } from './log.ts';
+import { buildElfPrompt } from './prompt.ts';
+import { formatReply, parseWish, replyLabels, type ReplyKind, type Wish } from './toy.ts';
+import { errorMessage, oneLine } from './util.ts';
+
+export interface PipelineDeps {
+  config: Config;
+  board: Board;
+  exec: ExecFn;
+  elf: Elf;
+}
+
+export interface PipelineOptions {
+  /** Set when `run` already claimed the task through `claimReady`. */
+  alreadyClaimed?: boolean;
+  /** Krampus's findings from a failed playtest, for a retry. */
+  findings?: string | null;
+  signal?: AbortSignal;
+  /** Fail (not release) the task even when the error came before the droid started. */
+  failOnEarlyError?: boolean;
+}
+
+export type PipelineStatus = 'completed' | 'failed' | 'error' | 'claim_lost' | 'aborted';
+
+export interface PipelineOutcome {
+  status: PipelineStatus;
+  buildTaskId: string;
+  prUrl?: string;
+  previewUrl?: string | null;
+  error?: string;
+}
+
+export interface CheckResult {
+  passed: boolean;
+  tail: string;
+}
+
+export interface PreviewPayload {
+  prUrl: string;
+  previewUrl: string | null;
+  branch: string;
+  sha: string;
+  testsPassed: boolean;
+  buildPassed: boolean;
+  diffStat: string;
+  elf: string;
+  modelId: string;
+  durationMs: number;
+  droidUsage: unknown;
+}
+
+class ClaimLostError extends Error {
+  constructor() {
+    super('The claim on the build task was lost');
+    this.name = 'ClaimLostError';
+  }
+}
+
+interface Ctx {
+  deps: PipelineDeps;
+  opts: PipelineOptions;
+  git: Git;
+  gh: GitHub;
+  taskId: string;
+  toyId: string;
+  attempt: number;
+  branch: string;
+  worktree: string;
+  scope: string;
+  startedAt: number;
+  controller: AbortController;
+  stage: string;
+  claimHeld: boolean;
+  claimLost: boolean;
+  droidStarted: boolean;
+  task?: BoardMessage;
+  wish?: Wish;
+  scratch?: string;
+  startSha?: string;
+  droid?: DroidResult;
+  summary?: string;
+  tests?: CheckResult;
+  build?: CheckResult;
+  sha?: string;
+  diffStat?: string;
+  prUrl?: string;
+  prCreated?: boolean;
+  previewUrl?: string | null;
+}
+
+function checkpoint(ctx: Ctx): void {
+  if (ctx.claimLost) throw new ClaimLostError();
+  if (ctx.controller.signal.aborted) throw new Error('Head Elf was stopped');
+}
+
+async function step<T>(ctx: Ctx, name: string, fn: () => Promise<T>): Promise<T> {
+  checkpoint(ctx);
+  ctx.stage = name;
+  const started = Date.now();
+  log(ctx.scope, `${name}: start`);
+  const result = await fn();
+  log(ctx.scope, `${name}: done in ${((Date.now() - started) / 1000).toFixed(1)}s`);
+  return result;
+}
+
+function say(ctx: Ctx, kind: ReplyKind, headline: string, payload?: unknown): Promise<BoardMessage> {
+  return ctx.deps.board.reply(ctx.taskId, formatReply(headline, payload), {
+    as: ctx.deps.elf.profile,
+    labels: replyLabels(kind, ctx.toyId),
+  });
+}
+
+// Step 1
+async function readTask(ctx: Ctx): Promise<void> {
+  const thread = await ctx.deps.board.read(ctx.taskId);
+  const task = thread.message;
+  if (!task.task) throw new Error(`${ctx.taskId} is not a Board task`);
+  if (task.labels.kind && task.labels.kind !== 'build') throw new Error(`${ctx.taskId} is a ${task.labels.kind} task, not a build task`);
+  ctx.task = task;
+  ctx.wish = parseWish(task.text);
+  log(ctx.scope, `wish "${ctx.wish.title}" (${ctx.wish.skill}), task state ${task.task.state}`);
+}
+
+async function claimTask(ctx: Ctx): Promise<void> {
+  const { board, elf, config } = ctx.deps;
+  if (ctx.opts.alreadyClaimed) {
+    ctx.claimHeld = true;
+    log(ctx.scope, `already claimed as ${elf.profile}`);
+    return;
+  }
+  const state = ctx.task?.task?.state;
+  if (state === 'claimed' && isClaimedBy(ctx.task?.task ?? null, elf.profile)) {
+    await board.renew(ctx.taskId, { as: elf.profile, lease: config.claimLease });
+    ctx.claimHeld = true;
+    log(ctx.scope, `reusing the existing claim of ${elf.profile}`);
+    return;
+  }
+  if (state !== 'ready') throw new Error(`Build task is ${state ?? 'in an unknown state'}, not ready`);
+  await board.claim(ctx.taskId, { as: elf.profile, lease: config.claimLease });
+  ctx.claimHeld = true;
+}
+
+function startRenewal(ctx: Ctx): () => void {
+  const { board, elf, config } = ctx.deps;
+  const timer = setInterval(() => {
+    board.renew(ctx.taskId, { as: elf.profile, lease: config.claimLease }).then(
+      () => log(ctx.scope, 'claim renewed'),
+      (err: unknown) => {
+        if (isBoardError(err, 'claim_lost', 'task_finished', 'task_claimed', 'not_claimed')) {
+          ctx.claimLost = true;
+          ctx.claimHeld = false;
+          logError(ctx.scope, `claim lost (${(err as BoardError).reason}); stopping this build`);
+          ctx.controller.abort(new ClaimLostError());
+        } else {
+          logError(ctx.scope, `claim renewal failed, will retry: ${errorMessage(err)}`);
+        }
+      },
+    );
+  }, config.timeouts.claimRenewMs);
+  return () => clearInterval(timer);
+}
+
+// Step 3
+async function prepareWorktree(ctx: Ctx): Promise<void> {
+  const { config } = ctx.deps;
+  await ctx.git.fetch(config.repoRoot, config.remote);
+  const how = await ctx.git.ensureWorktree({
+    repoRoot: config.repoRoot,
+    worktreePath: ctx.worktree,
+    branch: ctx.branch,
+    remote: config.remote,
+    baseBranch: config.baseBranch,
+  });
+  ctx.scratch = await ctx.git.scratchDir(ctx.worktree);
+  log(ctx.scope, `worktree ${how}: ${ctx.worktree} on ${ctx.branch}`);
+}
+
+async function pnpm(ctx: Ctx, args: string[], timeoutMs: number): Promise<CheckResult> {
+  const res = await ctx.deps.exec('pnpm', args, {
+    cwd: ctx.worktree,
+    timeoutMs,
+    signal: ctx.controller.signal,
+    env: { CI: 'true', FORCE_COLOR: '0', NO_COLOR: '1' },
+  });
+  if (res.aborted) checkpoint(ctx);
+  const output = `${res.stdout}\n${res.stderr}`;
+  return { passed: res.code === 0 && !res.timedOut, tail: res.timedOut ? `timed out\n${tail(output)}` : tail(output) };
+}
+
+// Step 4
+async function installDeps(ctx: Ctx): Promise<void> {
+  const res = await pnpm(ctx, ['install', '--frozen-lockfile'], ctx.deps.config.timeouts.installMs);
+  if (!res.passed) throw new Error(`pnpm install --frozen-lockfile failed: ${oneLine(res.tail, 400)}`);
+}
+
+// Step 5
+async function runElf(ctx: Ctx): Promise<void> {
+  const { config, elf } = ctx.deps;
+  if (!ctx.wish || !ctx.scratch) throw new Error('Pipeline state is incomplete');
+  const promptFile = path.join(ctx.scratch, 'prompt.md');
+  fs.writeFileSync(
+    promptFile,
+    buildElfPrompt({
+      wish: ctx.wish,
+      elf,
+      buildTaskId: ctx.taskId,
+      branch: ctx.branch,
+      attempt: ctx.attempt,
+      findings: ctx.opts.findings,
+    }),
+    'utf8',
+  );
+  ctx.startSha = await ctx.git.headSha(ctx.worktree);
+  log(ctx.scope, `droid exec as ${elf.name} with model ${elf.droidModelId}`);
+  ctx.droidStarted = true;
+  ctx.droid = await runDroid(ctx.deps.exec, {
+    droidPath: config.droidPath,
+    cwd: ctx.worktree,
+    modelId: elf.droidModelId,
+    promptFile,
+    timeoutMs: config.timeouts.droidMs,
+    signal: ctx.controller.signal,
+  });
+  ctx.summary = summarizeDroidResult(ctx.droid.result);
+  log(ctx.scope, `droid session ${ctx.droid.sessionId ?? '(no id)'}: ${ctx.summary}`);
+}
+
+// Step 7
+async function verify(ctx: Ctx): Promise<void> {
+  const { timeouts } = ctx.deps.config;
+  ctx.tests = await pnpm(ctx, ['--filter', 'sleigh-run', 'test'], timeouts.testMs);
+  ctx.build = await pnpm(ctx, ['--filter', 'sleigh-run', 'build'], timeouts.buildMs);
+  log(ctx.scope, `tests ${ctx.tests.passed ? 'passed' : 'FAILED'}, build ${ctx.build.passed ? 'passed' : 'FAILED'}`);
+}
+
+// Step 8
+async function hasWork(ctx: Ctx): Promise<boolean> {
+  if (await ctx.git.isDirty(ctx.worktree)) return true;
+  const head = await ctx.git.headSha(ctx.worktree);
+  return head !== ctx.startSha;
+}
+
+// Step 9
+async function commitAndPush(ctx: Ctx): Promise<void> {
+  const { config, elf } = ctx.deps;
+  if (await ctx.git.isDirty(ctx.worktree)) {
+    await ctx.git.commitAll(ctx.worktree, `Toy: ${ctx.wish?.title} (${elf.name})`);
+  } else {
+    log(ctx.scope, 'nothing left to commit; the droid already committed');
+  }
+  ctx.sha = await ctx.git.headSha(ctx.worktree);
+  ctx.diffStat = await ctx.git.diffStat(ctx.worktree, `${config.remote}/${config.baseBranch}`);
+  checkpoint(ctx);
+  await ctx.git.push(ctx.worktree, config.remote, ctx.branch);
+  log(ctx.scope, `pushed ${ctx.branch} at ${ctx.sha.slice(0, 12)} (${ctx.diffStat || 'no diff stat'})`);
+}
+
+function checkLine(name: string, check: CheckResult | undefined): string {
+  return `${name}: ${check?.passed ? 'passed' : 'FAILED'}`;
+}
+
+function outputBlock(title: string, check: CheckResult | undefined): string {
+  if (!check?.tail) return '';
+  return `<details><summary>${title}</summary>\n\n\`\`\`\n${check.tail.replace(/```/g, "'''")}\n\`\`\`\n\n</details>`;
+}
+
+export function formatPrBody(ctx: {
+  wish: Wish;
+  elf: Elf;
+  taskId: string;
+  thread: string | null;
+  attempt: number;
+  summary: string;
+  tests?: CheckResult;
+  build?: CheckResult;
+  sha?: string;
+  diffStat?: string;
+}): string {
+  const { wish, elf } = ctx;
+  return [
+    `## Toy: ${wish.title}`,
+    `Skill: \`${wish.skill}\``,
+    wish.details,
+    '### Acceptance criteria',
+    wish.criteria.map((c) => `- [ ] ${c}`).join('\n'),
+    '### Build',
+    [
+      `- Elf: ${elf.name} (\`${elf.profile}\`), model \`${elf.droidModelId}\``,
+      `- Attempt: ${ctx.attempt}`,
+      ctx.sha ? `- Commit: ${ctx.sha}` : '',
+      ctx.diffStat ? `- Diff: ${ctx.diffStat}` : '',
+      `- ${checkLine('Tests (`pnpm --filter sleigh-run test`)', ctx.tests)}`,
+      `- ${checkLine('Build (`pnpm --filter sleigh-run build`)', ctx.build)}`,
+      `- Elf summary: ${ctx.summary}`,
+    ]
+      .filter(Boolean)
+      .join('\n'),
+    outputBlock('Test output (tail)', ctx.tests),
+    outputBlock('Build output (tail)', ctx.build),
+    '### Board',
+    `- Build task: \`${ctx.taskId}\`\n- Thread: \`${ctx.thread ?? 'unknown'}\``,
+    '_Opened by Head Elf. Krampus playtests the preview before anything ships._',
+  ]
+    .filter((p) => p.trim().length > 0)
+    .join('\n\n');
+}
+
+// Step 10
+async function openOrUpdatePr(ctx: Ctx): Promise<void> {
+  const { config, elf } = ctx.deps;
+  if (!ctx.wish || !ctx.scratch) throw new Error('Pipeline state is incomplete');
+  const body = formatPrBody({
+    wish: ctx.wish,
+    elf,
+    taskId: ctx.taskId,
+    thread: ctx.task?.thread ?? null,
+    attempt: ctx.attempt,
+    summary: ctx.summary ?? '',
+    tests: ctx.tests,
+    build: ctx.build,
+    sha: ctx.sha,
+    diffStat: ctx.diffStat,
+  });
+  const bodyFile = path.join(ctx.scratch, 'pr-body.md');
+  const existing = await ctx.gh.findOpenPr(ctx.branch);
+  if (existing) {
+    fs.writeFileSync(bodyFile, `### New build (attempt ${ctx.attempt})\n\n${body}`, 'utf8');
+    await ctx.gh.commentPr(existing, bodyFile);
+    ctx.prUrl = existing;
+    ctx.prCreated = false;
+    log(ctx.scope, `commented on existing pull request ${existing}`);
+    return;
+  }
+  fs.writeFileSync(bodyFile, body, 'utf8');
+  await ctx.gh.ensureToyLabel();
+  ctx.prUrl = await ctx.gh.createPr({ branch: ctx.branch, base: config.baseBranch, title: `Toy: ${ctx.wish.title}`, bodyFile });
+  ctx.prCreated = true;
+  log(ctx.scope, `opened pull request ${ctx.prUrl}`);
+}
+
+// Step 11
+async function findPreview(ctx: Ctx): Promise<void> {
+  const { config } = ctx.deps;
+  if (!ctx.sha) throw new Error('Pipeline state is incomplete');
+  ctx.previewUrl = await ctx.gh.waitForPreviewUrl(ctx.sha, {
+    intervalMs: config.timeouts.previewPollIntervalMs,
+    maxWaitMs: config.timeouts.previewMaxWaitMs,
+    project: config.vercelProject,
+    signal: ctx.controller.signal,
+    onPoll: (n) => {
+      if (n === 1 || n % 6 === 0) log(ctx.scope, `waiting for the Vercel preview (poll ${n})`);
+    },
+  });
+  if (ctx.previewUrl) log(ctx.scope, `preview ${ctx.previewUrl}`);
+  else log(ctx.scope, `no preview deployment found for ${ctx.sha.slice(0, 12)} within ${Math.round(config.timeouts.previewMaxWaitMs / 60_000)} minutes`);
+}
+
+// Step 12
+async function announcePreview(ctx: Ctx): Promise<PreviewPayload> {
+  const { elf } = ctx.deps;
+  if (!ctx.prUrl || !ctx.sha || !ctx.scratch) throw new Error('Pipeline state is incomplete');
+  const commentFile = path.join(ctx.scratch, 'preview-comment.md');
+  fs.writeFileSync(
+    commentFile,
+    ctx.previewUrl
+      ? `Vercel preview for ${ctx.sha.slice(0, 12)}: ${ctx.previewUrl}`
+      : `No Vercel preview deployment showed up for ${ctx.sha.slice(0, 12)} within the wait window. Check the Vercel dashboard.`,
+    'utf8',
+  );
+  await ctx.gh.commentPr(ctx.prUrl, commentFile);
+  const payload: PreviewPayload = {
+    prUrl: ctx.prUrl,
+    previewUrl: ctx.previewUrl ?? null,
+    branch: ctx.branch,
+    sha: ctx.sha,
+    testsPassed: ctx.tests?.passed ?? false,
+    buildPassed: ctx.build?.passed ?? false,
+    diffStat: ctx.diffStat ?? '',
+    elf: elf.name,
+    modelId: elf.droidModelId,
+    durationMs: Date.now() - ctx.startedAt,
+    droidUsage: ctx.droid?.usage ?? null,
+  };
+  const headline = ctx.previewUrl
+    ? `${elf.name}'s build is up: ${ctx.previewUrl}`
+    : `${elf.name}'s build is pushed (${ctx.prUrl}), but no preview URL appeared`;
+  await say(ctx, 'preview', headline, payload);
+  return payload;
+}
+
+async function handleError(ctx: Ctx, err: unknown): Promise<PipelineOutcome> {
+  const { board, elf } = ctx.deps;
+  const claimLost = ctx.claimLost || err instanceof ClaimLostError || isBoardError(err, 'claim_lost');
+  if (claimLost) {
+    logError(ctx.scope, `claim lost during ${ctx.stage}; the task returns to the pool`);
+    return { status: 'claim_lost', buildTaskId: ctx.taskId, error: 'claim lost' };
+  }
+  const aborted = ctx.controller.signal.aborted;
+  const message = oneLine(redact(errorMessage(err)), 500);
+  logError(ctx.scope, `${ctx.stage}: ${message}`);
+  if (!ctx.claimHeld) return { status: aborted ? 'aborted' : 'error', buildTaskId: ctx.taskId, error: message };
+
+  const release = aborted || (!ctx.droidStarted && !ctx.opts.failOnEarlyError);
+  try {
+    await say(
+      ctx,
+      'progress',
+      aborted
+        ? `${elf.name} put the order down: Head Elf was stopped during ${ctx.stage}`
+        : `${elf.name} hit a problem during ${ctx.stage}: ${message}`,
+      { stage: ctx.stage, error: message, action: release ? 'released' : 'failed' },
+    );
+  } catch (replyErr) {
+    logError(ctx.scope, `could not post the error reply: ${errorMessage(replyErr)}`);
+  }
+  try {
+    if (release) {
+      await board.release(ctx.taskId, { as: elf.profile });
+      log(ctx.scope, 'claim released; the task is ready again');
+    } else {
+      await board.fail(ctx.taskId, oneLine(`Build failed during ${ctx.stage}: ${message}`, 300), { as: elf.profile });
+      log(ctx.scope, 'build task failed');
+    }
+  } catch (boardErr) {
+    logError(ctx.scope, `could not ${release ? 'release' : 'fail'} the task: ${errorMessage(boardErr)}`);
+  }
+  return { status: aborted ? 'aborted' : 'error', buildTaskId: ctx.taskId, error: message, prUrl: ctx.prUrl };
+}
+
+/** Turns one Board build task into a pushed branch, a pull request and (when Vercel delivers) a preview URL. */
+export async function runBuildPipeline(deps: PipelineDeps, buildTaskId: string, opts: PipelineOptions = {}): Promise<PipelineOutcome> {
+  const { config } = deps;
+  const controller = new AbortController();
+  const onAbort = () => controller.abort(opts.signal?.reason);
+  if (opts.signal?.aborted) controller.abort(opts.signal.reason);
+  opts.signal?.addEventListener('abort', onAbort, { once: true });
+
+  const short = shortId(buildTaskId);
+  const ctx: Ctx = {
+    deps,
+    opts,
+    git: new Git(deps.exec, config.timeouts.gitMs),
+    gh: new GitHub(deps.exec, config.repo, config.timeouts.ghMs),
+    taskId: buildTaskId,
+    toyId: buildTaskId,
+    attempt: 1,
+    branch: branchForTask(buildTaskId),
+    worktree: path.join(config.worktreeRoot, short),
+    scope: `[${short}]`,
+    startedAt: Date.now(),
+    controller,
+    stage: 'start',
+    claimHeld: false,
+    claimLost: false,
+    droidStarted: false,
+  };
+  let stopRenewal: (() => void) | undefined;
+  try {
+    await step(ctx, '1 read task', () => readTask(ctx));
+    const labels = ctx.task?.labels ?? {};
+    if (labels.toy) {
+      ctx.toyId = labels.toy;
+      ctx.branch = branchForTask(labels.toy);
+      ctx.worktree = path.join(config.worktreeRoot, shortId(labels.toy));
+    }
+    const attempt = Number(labels.attempt);
+    if (Number.isInteger(attempt) && attempt > 0) ctx.attempt = attempt;
+
+    await step(ctx, '1 claim', () => claimTask(ctx));
+    stopRenewal = startRenewal(ctx);
+    await step(ctx, '2 pick-up reply', () =>
+      say(ctx, 'progress', `${deps.elf.name} picked up the order`, {
+        elf: deps.elf.name,
+        profile: deps.elf.profile,
+        modelId: deps.elf.droidModelId,
+        branch: ctx.branch,
+        attempt: ctx.attempt,
+      }),
+    );
+    await step(ctx, '3 worktree', () => prepareWorktree(ctx));
+    await step(ctx, '4 pnpm install', () => installDeps(ctx));
+    await step(ctx, '5 droid exec', () => runElf(ctx));
+    await step(ctx, '6 summary reply', () =>
+      say(ctx, 'progress', `${deps.elf.name}: ${ctx.summary}`, { sessionId: ctx.droid?.sessionId ?? null, usage: ctx.droid?.usage ?? null }),
+    );
+    await step(ctx, '7 test and build', () => verify(ctx));
+
+    const changed = await step(ctx, '8 check changes', () => hasWork(ctx));
+    if (!changed) {
+      const reason = `${deps.elf.name} finished but left no changes in the worktree`;
+      await say(ctx, 'progress', reason, { stage: ctx.stage, testsPassed: ctx.tests?.passed ?? false });
+      await deps.board.fail(ctx.taskId, reason, { as: deps.elf.profile });
+      ctx.claimHeld = false;
+      log(ctx.scope, `build task failed: ${reason}`);
+      return { status: 'failed', buildTaskId, error: reason };
+    }
+
+    await step(ctx, '9 commit and push', () => commitAndPush(ctx));
+    await step(ctx, '10 pull request', () => openOrUpdatePr(ctx));
+    await step(ctx, '11 preview URL', () => findPreview(ctx));
+    await step(ctx, '12 announce preview', () => announcePreview(ctx));
+    await step(ctx, '13 complete', async () => {
+      await deps.board.complete(ctx.taskId, oneLine(`PR ${ctx.prUrl} | preview ${ctx.previewUrl ?? 'none found'}`, 300), {
+        as: deps.elf.profile,
+      });
+      ctx.claimHeld = false;
+    });
+    log(ctx.scope, `toy done in ${Math.round((Date.now() - ctx.startedAt) / 1000)}s`);
+    return { status: 'completed', buildTaskId, prUrl: ctx.prUrl, previewUrl: ctx.previewUrl ?? null };
+  } catch (err) {
+    stopRenewal?.();
+    stopRenewal = undefined;
+    return await handleError(ctx, err);
+  } finally {
+    stopRenewal?.();
+    opts.signal?.removeEventListener('abort', onAbort);
+  }
+}

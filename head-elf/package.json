@@ -1,0 +1,18 @@
+{
+  "name": "head-elf",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "Night Workshop orchestrator: turns Board build tasks into pull requests with Vercel previews.",
+  "scripts": {
+    "start": "tsx src/cli.ts",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "tsx": "^4.23.16",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}
