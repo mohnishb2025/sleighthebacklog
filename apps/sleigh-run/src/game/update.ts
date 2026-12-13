@@ -1,0 +1,33 @@
+import { wasPressed, type StepInput } from './actions';
+import { createInitialState, type GameState } from './state';
+import { collisions } from './systems/collisions';
+import { movement } from './systems/movement';
+import { score } from './systems/score';
+import { spawn } from './systems/spawn';
+
+/** Restart: a fresh run with the same seed, already flying. */
+export function restart(state: GameState): GameState {
+  return { ...createInitialState(state.seed), status: 'playing' };
+}
+
+/**
+ * One fixed update. Pure: returns a new state and never mutates `state`.
+ * dt is in seconds (the loop always passes 1/60).
+ */
+export function update(state: GameState, input: StepInput, dt: number): GameState {
+  if (state.status !== 'title' && wasPressed(input, 'restart')) return restart(state);
+
+  let next: GameState = { ...state, tick: state.tick + 1 };
+
+  if (next.status === 'title') {
+    if (!wasPressed(input, 'flap')) return next;
+    next = { ...next, status: 'playing' };
+  }
+  if (next.status !== 'playing' || next.paused) return next;
+
+  next = movement(next, input, dt);
+  next = spawn(next, input, dt);
+  next = score(next, input, dt);
+  next = collisions(next, input, dt);
+  return next;
+}

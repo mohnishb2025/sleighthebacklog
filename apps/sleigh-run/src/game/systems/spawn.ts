@@ -1,0 +1,73 @@
+import type { StepInput } from '../actions';
+import { HEIGHT, WIDTH } from '../constants';
+import { createRng } from '../rng';
+import type { GameState, Present, Roof } from '../state';
+
+export const ROOF_MIN_WIDTH = 140;
+export const ROOF_MAX_WIDTH = 280;
+export const ROOF_MIN_GAP = 70;
+export const ROOF_MAX_GAP = 170;
+export const ROOF_MIN_HEIGHT = 60;
+export const ROOF_MAX_HEIGHT = 230;
+/** Largest height change between neighbouring roofs. */
+export const ROOF_MAX_STEP = 110;
+export const CHIMNEY_CHANCE = 0.55;
+export const PRESENT_CHANCE = 0.75;
+/** Keep roofs generated this far past the right edge. */
+export const SPAWN_AHEAD = 240;
+/** Remove things once they are this far past the left edge. */
+const CULL_MARGIN = 40;
+const PRESENT_TOP = 90;
+const PRESENT_ROOF_CLEARANCE = 50;
+
+/** Removes off-screen roofs and presents and spawns new ones ahead. */
+export function spawn(state: GameState, _input: StepInput, _dt: number): GameState {
+  const roofs = state.roofs.filter((r) => r.x + r.width > -CULL_MARGIN);
+  const presents = state.presents.filter((p) => p.x > -CULL_MARGIN);
+  return fillWorld({ ...state, roofs, presents });
+}
+
+/** Appends roofs (and presents in the gaps) until the world reaches past the right edge. */
+export function fillWorld(state: GameState): GameState {
+  const rng = createRng(state.rngState);
+  const roofs: Roof[] = [...state.roofs];
+  const presents: Present[] = [...state.presents];
+  let nextId = state.nextId;
+
+  const last = roofs[roofs.length - 1];
+  let lastRight = last ? last.x + last.width : WIDTH;
+  let lastHeight = last ? last.height : ROOF_MIN_HEIGHT;
+  if (lastRight >= WIDTH + SPAWN_AHEAD) return state;
+
+  while (lastRight < WIDTH + SPAWN_AHEAD) {
+    const gap = Math.round(rng.range(ROOF_MIN_GAP, ROOF_MAX_GAP));
+    const width = Math.round(rng.range(ROOF_MIN_WIDTH, ROOF_MAX_WIDTH));
+    const height = Math.round(
+      Math.min(
+        ROOF_MAX_HEIGHT,
+        Math.max(ROOF_MIN_HEIGHT, lastHeight + rng.range(-ROOF_MAX_STEP, ROOF_MAX_STEP)),
+      ),
+    );
+    const chimney =
+      rng.next() < CHIMNEY_CHANCE
+        ? {
+            offset: Math.round(rng.range(18, width - 18 - 24)),
+            width: 24,
+            height: Math.round(rng.range(22, 38)),
+          }
+        : null;
+    const x = lastRight + gap;
+
+    if (rng.next() < PRESENT_CHANCE) {
+      const lowest = HEIGHT - Math.max(lastHeight, height) - PRESENT_ROOF_CLEARANCE;
+      presents.push({ id: nextId++, x: lastRight + gap / 2, y: Math.round(rng.range(PRESENT_TOP, lowest)) });
+    }
+
+    const roof: Roof = { id: nextId++, x, width, height, chimney };
+    roofs.push(roof);
+    lastRight = x + width;
+    lastHeight = height;
+  }
+
+  return { ...state, roofs, presents, nextId, rngState: rng.state };
+}
