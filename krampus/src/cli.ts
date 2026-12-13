@@ -1,0 +1,91 @@
+import path from 'node:path';
+import { Board, createBoardRunner } from '../../head-elf/src/board.ts';
+import { loadConfig } from '../../head-elf/src/config.ts';
+import { exec } from '../../head-elf/src/exec.ts';
+import { logError } from '../../head-elf/src/log.ts';
+import { errorMessage } from '../../head-elf/src/util.ts';
+import { bypassSecret } from './env.ts';
+import { KRAMPUS_ROOT, REPO_ROOT, playOnce, runLoop, type Deps, type KrampusConfig } from './krampus.ts';
+import { runPlaytest } from './runner.ts';
+import { smokePlaytest } from './smoke.ts';
+
+const HELP = `Krampus, the Night Workshop playtester
+
+Usage:
+  pnpm krampus once <playtestTaskId>   Claim one playtest task, write and run its playtest, post the verdict
+  pnpm krampus run                     Claim ready playtest tasks in the channel every 15 s until stopped
+  pnpm krampus smoke <url>             Built-in two-assertion playtest against a URL; writes replay.gif only
+  pnpm krampus --help                  Show this help
+
+Env (optional): KRAMPUS_MODEL (default claude-opus-5-5), KRAMPUS_REASONING (default medium),
+VERCEL_AUTOMATION_BYPASS_SECRET (or krampus/.env) for protected previews, plus Head Elf's HEAD_ELF_* settings.
+`;
+
+function krampusConfig(): KrampusConfig {
+  const base = loadConfig();
+  return {
+    channel: base.channel,
+    droidPath: base.droidPath,
+    model: process.env.KRAMPUS_MODEL?.trim() || 'claude-opus-5-5',
+    reasoning: process.env.KRAMPUS_REASONING?.trim() || 'medium',
+    droidTimeoutMs: 10 * 60_000,
+    ghTimeoutMs: base.timeouts.ghMs,
+    renewMs: 4 * 60_000,
+    pollMs: 15_000,
+    workspaceRoot: path.join(KRAMPUS_ROOT, 'workspace'),
+    outputRoot: path.join(KRAMPUS_ROOT, 'output'),
+    testingMd: path.join(REPO_ROOT, 'apps', 'sleigh-run', 'TESTING.md'),
+    droidFile: path.join(REPO_ROOT, '.factory', 'droids', 'krampus.md'),
+    bypassSecret: bypassSecret(path.join(KRAMPUS_ROOT, '.env')),
+  };
+}
+
+function deps(): Deps {
+  const base = loadConfig();
+  const board = new Board(createBoardRunner(exec, base.boardScope), { timeoutMs: base.timeouts.boardMs, lease: base.claimLease });
+  return { board, exec, config: krampusConfig() };
+}
+
+async function main(argv: string[]): Promise<number> {
+  const [cmd, arg] = argv;
+  if (!cmd || cmd === '--help' || cmd === '-h' || cmd === 'help') {
+    console.log(HELP);
+    return 0;
+  }
+  if (cmd === 'smoke') {
+    if (!arg) throw new Error('usage: pnpm krampus smoke <url>');
+    const config = krampusConfig();
+    const verdict = await runPlaytest({
+      previewUrl: arg,
+      prUrl: null,
+      playtest: smokePlaytest,
+      outDir: path.join(config.outputRoot, 'smoke'),
+      bypassSecret: config.bypassSecret,
+    });
+    console.log(JSON.stringify(verdict, null, 2));
+    return verdict.verdict === 'PASS' ? 0 : 1;
+  }
+  if (cmd === 'once') {
+    if (!arg) throw new Error('usage: pnpm krampus once <playtestTaskId>');
+    const outcome = await playOnce(deps(), arg);
+    console.log(JSON.stringify(outcome, null, 2));
+    return 0;
+  }
+  if (cmd === 'run') {
+    const controller = new AbortController();
+    process.once('SIGINT', () => controller.abort());
+    process.once('SIGTERM', () => controller.abort());
+    await runLoop(deps(), controller.signal);
+    return 0;
+  }
+  throw new Error(`unknown command "${cmd}" (try --help)`);
+}
+
+const args = process.argv.slice(2).filter((a) => a !== '--');
+main(args).then(
+  (code) => process.exit(code),
+  (err: unknown) => {
+    logError('krampus', errorMessage(err));
+    process.exit(1);
+  },
+);

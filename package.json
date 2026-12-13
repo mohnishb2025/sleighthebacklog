@@ -8,6 +8,7 @@
   "scripts": {
     "test": "pnpm -r test",
     "build": "pnpm -r build",
-    "head-elf": "pnpm --silent --filter head-elf start"
+    "head-elf": "pnpm --silent --filter head-elf start",
+    "krampus": "pnpm --silent --filter krampus start"
   }
 }

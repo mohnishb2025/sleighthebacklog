@@ -1,0 +1,230 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Board, isClaimedBy, type BoardMessage } from '../../head-elf/src/board.ts';
+import { extractJson } from '../../head-elf/src/board.ts';
+import type { ExecFn } from '../../head-elf/src/exec.ts';
+import { shortId } from '../../head-elf/src/git.ts';
+import { log, logError, tail } from '../../head-elf/src/log.ts';
+import { formatReply, parseWish, replyLabels, type Wish } from '../../head-elf/src/toy.ts';
+import { errorMessage, isRecord, sleep } from '../../head-elf/src/util.ts';
+import { loadPlaytest, writePlaytest } from './author.ts';
+import { latestPreview } from './preview.ts';
+import { runPlaytest } from './runner.ts';
+import { firstFailure, MAX_ATTEMPTS, parseAttempt, retryPair, verdictHeadline, verdictMarkdown, type Verdict } from './verdict.ts';
+
+export const KRAMPUS_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+export const REPO_ROOT = path.resolve(KRAMPUS_ROOT, '..');
+export const PROFILE = 'krampus';
+export const PRODUCTION_URL = 'https://sleigh-run-chi.vercel.app';
+
+export interface KrampusConfig {
+  channel: string;
+  droidPath: string;
+  model: string;
+  reasoning: string;
+  droidTimeoutMs: number;
+  ghTimeoutMs: number;
+  renewMs: number;
+  pollMs: number;
+  workspaceRoot: string;
+  outputRoot: string;
+  testingMd: string;
+  droidFile: string;
+  bypassSecret?: string;
+}
+
+export interface Deps {
+  board: Board;
+  exec: ExecFn;
+  config: KrampusConfig;
+}
+
+export type Outcome =
+  | { status: 'pass'; verdict: Verdict; mergeCommit: string | null }
+  | { status: 'broken'; verdict: Verdict; retry: { buildTaskId: string; playtestTaskId: string } | null }
+  | { status: 'blocked'; reason: string };
+
+export interface PlaytestTarget {
+  playtestTaskId: string;
+  buildTaskId: string;
+  toyId: string;
+  attempt: number;
+  wish: Wish;
+  prUrl: string | null;
+  previewUrl: string | null;
+}
+
+/** Reads the playtest task and its build thread into everything a playtest needs. */
+export async function resolveTarget(board: Board, playtest: BoardMessage): Promise<PlaytestTarget> {
+  if (playtest.labels.kind !== 'playtest') throw new Error(`${playtest.id} is not a playtest task (kind=${playtest.labels.kind ?? 'none'})`);
+  const buildTaskId = playtest.labels.toy;
+  if (!buildTaskId) throw new Error(`playtest task ${playtest.id} has no toy label`);
+  const build = await board.read(buildTaskId);
+  const preview = latestPreview(build.replies);
+  return {
+    playtestTaskId: playtest.id,
+    buildTaskId,
+    toyId: build.message.labels.toy ?? buildTaskId,
+    attempt: parseAttempt(playtest.labels.attempt),
+    wish: parseWish(build.message.text),
+    prUrl: preview?.prUrl ?? null,
+    previewUrl: preview?.previewUrl ?? null,
+  };
+}
+
+async function retrying<T>(what: string, fn: () => Promise<T>, delaysMs = [3_000, 8_000]): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      const delay = delaysMs[attempt];
+      if (delay === undefined) throw err;
+      log(PROFILE, `${what} failed (${errorMessage(err)}); retrying in ${delay / 1000} s`);
+      await sleep(delay);
+    }
+  }
+}
+
+async function gh(deps: Deps, args: string[]): Promise<string> {
+  const res = await deps.exec('gh', args, {
+    cwd: os.tmpdir(),
+    timeoutMs: deps.config.ghTimeoutMs,
+    env: { GH_PROMPT_DISABLED: '1', NO_COLOR: '1', GIT_TERMINAL_PROMPT: '0' },
+  });
+  if (res.code !== 0) throw new Error(`gh ${args.slice(0, 2).join(' ')} ${res.timedOut ? 'timed out' : `exited with code ${res.code}`}: ${tail(res.stderr || res.stdout, 6, 600)}`);
+  return res.stdout;
+}
+
+async function commentOnPr(deps: Deps, prUrl: string | null, body: string, scratchDir: string): Promise<void> {
+  if (!prUrl) return;
+  const file = path.join(scratchDir, 'pr-comment.md');
+  fs.mkdirSync(scratchDir, { recursive: true });
+  fs.writeFileSync(file, body);
+  try {
+    await retrying('PR comment', () => gh(deps, ['pr', 'comment', prUrl, '--body-file', file]));
+  } catch (err) {
+    logError(PROFILE, `could not comment on ${prUrl}: ${errorMessage(err)}`);
+  }
+}
+
+async function say(deps: Deps, threadId: string, kind: 'verdict' | 'shipped' | 'retry', toyId: string, headline: string, payload: unknown, attach?: string[]) {
+  return retrying(`Board ${kind} reply`, () =>
+    deps.board.reply(threadId, formatReply(headline, payload), { as: PROFILE, labels: replyLabels(kind, toyId), attach }),
+  );
+}
+
+async function ship(deps: Deps, t: PlaytestTarget): Promise<string | null> {
+  if (!t.prUrl) throw new Error('PASS but the preview reply has no prUrl to merge');
+  await gh(deps, ['pr', 'merge', t.prUrl, '--squash', '--delete-branch']);
+  const view = extractJson(await retrying('gh pr view', () => gh(deps, ['pr', 'view', t.prUrl as string, '--json', 'mergeCommit,state'])));
+  const merge = isRecord(view) && isRecord(view.mergeCommit) && typeof view.mergeCommit.oid === 'string' ? view.mergeCommit.oid : null;
+  await say(deps, t.buildTaskId, 'shipped', t.toyId, `Shipped: ${PRODUCTION_URL}`, { url: PRODUCTION_URL, prUrl: t.prUrl, mergeCommit: merge });
+  return merge;
+}
+
+async function retryOrGiveUp(deps: Deps, t: PlaytestTarget, v: Verdict): Promise<{ buildTaskId: string; playtestTaskId: string } | null> {
+  if (t.attempt >= MAX_ATTEMPTS) {
+    await deps.board.block(t.buildTaskId, 'needs a human').catch((err) => logError(PROFILE, `could not block ${t.buildTaskId}: ${errorMessage(err)}`));
+    log(PROFILE, `attempt ${t.attempt} of ${MAX_ATTEMPTS} failed; ${t.buildTaskId} needs a human`);
+    return null;
+  }
+  const pair = retryPair(t.wish, v, t.attempt, t.toyId);
+  const build = await deps.board.createTask(deps.config.channel, pair.buildText, pair.buildLabels);
+  const pt = pair.playtest(build.id);
+  const playtest = await deps.board.createTask(deps.config.channel, pt.text, pt.labels);
+  await deps.board.setNeeds(playtest.id, [build.id]);
+  const ids = { buildTaskId: build.id, playtestTaskId: playtest.id, attempt: t.attempt + 1 };
+  await say(deps, t.toyId, 'retry', t.toyId, `Krampus sent it back: attempt ${t.attempt + 1} is build ${build.id}`, ids).catch((err) =>
+    logError(PROFILE, `could not post the retry reply: ${errorMessage(err)}`),
+  );
+  return { buildTaskId: build.id, playtestTaskId: playtest.id };
+}
+
+/** Plays one playtest task end to end: claim, write, run, post, then ship, retry or release. */
+export async function playOnce(deps: Deps, playtestTaskId: string, opts: { alreadyClaimed?: boolean } = {}): Promise<Outcome> {
+  const { board, config } = deps;
+  const thread = await board.read(playtestTaskId);
+  const t = await resolveTarget(board, thread.message);
+  const scope = `${PROFILE} ${shortId(playtestTaskId)}`;
+  if (!opts.alreadyClaimed && !isClaimedBy(thread.message.task, PROFILE)) await board.claim(playtestTaskId, { as: PROFILE });
+  log(scope, `claimed; toy ${t.toyId}, build ${t.buildTaskId}, attempt ${t.attempt}`);
+
+  const renew = setInterval(() => {
+    board.renew(playtestTaskId, { as: PROFILE }).catch((err) => logError(scope, `lease renew failed: ${errorMessage(err)}`));
+  }, config.renewMs);
+  let finished = false;
+  try {
+    if (!t.previewUrl) {
+      const reason = 'the build thread has no preview URL';
+      await say(deps, t.buildTaskId, 'verdict', t.toyId, `Krampus: BLOCKED - ${reason}`, { verdict: 'BLOCKED', reason, prUrl: t.prUrl });
+      await board.release(playtestTaskId, { as: PROFILE });
+      finished = true;
+      return { status: 'blocked', reason };
+    }
+
+    const id = shortId(playtestTaskId);
+    const workspaceDir = path.join(config.workspaceRoot, id);
+    log(scope, 'writing the playtest with the Krampus droid');
+    const file = await writePlaytest(deps.exec, {
+      droidPath: config.droidPath,
+      workspaceDir,
+      testingMdPath: config.testingMd,
+      wish: t.wish,
+      model: config.model,
+      reasoning: config.reasoning,
+      droidFile: config.droidFile,
+      timeoutMs: config.droidTimeoutMs,
+    });
+    const playtest = await loadPlaytest(file);
+    log(scope, `playing ${t.previewUrl}`);
+    const outDir = path.join(config.outputRoot, id);
+    const v = await runPlaytest({ previewUrl: t.previewUrl, prUrl: t.prUrl, playtest, outDir, bypassSecret: config.bypassSecret });
+    fs.mkdirSync(outDir, { recursive: true });
+    fs.writeFileSync(path.join(outDir, 'verdict.json'), JSON.stringify(v, null, 2));
+    log(scope, verdictHeadline(v));
+
+    await say(deps, t.buildTaskId, 'verdict', t.toyId, verdictHeadline(v), v, v.gifPath ? [v.gifPath] : undefined);
+    if (v.verdict !== 'BLOCKED') await commentOnPr(deps, t.prUrl, verdictMarkdown(v, t.buildTaskId), outDir);
+
+    if (v.verdict === 'BLOCKED') {
+      await board.release(playtestTaskId, { as: PROFILE });
+      finished = true;
+      return { status: 'blocked', reason: v.reason ?? 'unknown' };
+    }
+    if (v.verdict === 'PASS') {
+      await board.complete(playtestTaskId, verdictHeadline(v), { as: PROFILE });
+      finished = true;
+      const mergeCommit = await ship(deps, t);
+      return { status: 'pass', verdict: v, mergeCommit };
+    }
+    await board.fail(playtestTaskId, firstFailure(v), { as: PROFILE });
+    finished = true;
+    return { status: 'broken', verdict: v, retry: await retryOrGiveUp(deps, t, v) };
+  } finally {
+    clearInterval(renew);
+    if (!finished) {
+      await board.release(playtestTaskId, { as: PROFILE }).catch((err) => logError(scope, `could not release the task: ${errorMessage(err)}`));
+    }
+  }
+}
+
+/** Claims ready playtest tasks as `krampus` until stopped, checking every `pollMs`. */
+export async function runLoop(deps: Deps, signal: AbortSignal): Promise<void> {
+  log(PROFILE, `watching ${deps.config.channel} for playtest tasks`);
+  while (!signal.aborted) {
+    try {
+      const task = await deps.board.claimReady(deps.config.channel, { as: PROFILE, label: 'kind=playtest', signal });
+      if (task) {
+        const outcome = await playOnce(deps, task.id, { alreadyClaimed: true });
+        log(PROFILE, `${task.id}: ${outcome.status}`);
+        continue;
+      }
+    } catch (err) {
+      if (signal.aborted) break;
+      logError(PROFILE, errorMessage(err));
+    }
+    await sleep(deps.config.pollMs, signal).catch(() => undefined);
+  }
+}
