@@ -4,4 +4,5 @@ dist
 .env*
 playtests/output
 *.gif
+!docs/media/*.gif
 *.log
