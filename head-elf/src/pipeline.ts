@@ -223,7 +223,19 @@ function startRenewal(ctx: Ctx): () => void {
 // Step 3
 async function prepareWorktree(ctx: Ctx): Promise<void> {
   const { config } = ctx.deps;
-  await ctx.git.fetch(config.repoRoot, config.remote);
+  const fetchDelaysMs = [5_000, 15_000];
+  for (let attempt = 0; ; attempt++) {
+    checkpoint(ctx);
+    try {
+      await ctx.git.fetch(config.repoRoot, config.remote);
+      break;
+    } catch (err) {
+      const wait = fetchDelaysMs[attempt];
+      if (wait === undefined) throw err;
+      logError(ctx.scope, `fetch attempt ${attempt + 1} failed, retrying in ${wait / 1000}s: ${oneLine(errorMessage(err), 200)}`);
+      await delay(wait);
+    }
+  }
   const how = await ctx.git.ensureWorktree({
     repoRoot: config.repoRoot,
     worktreePath: ctx.worktree,
