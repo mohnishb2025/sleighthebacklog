@@ -1,0 +1,2 @@
+daemons/*.sh text eol=lf
+daemons/Dockerfile text eol=lf

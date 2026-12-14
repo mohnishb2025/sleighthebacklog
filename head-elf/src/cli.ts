@@ -126,7 +126,12 @@ function onCtrlC(controller: AbortController): () => void {
     controller.abort(new Error('Head Elf was stopped'));
   };
   process.on('SIGINT', handler);
-  return () => process.off('SIGINT', handler);
+  // Vercel Daemons stop instances with SIGTERM: treat it like the first Ctrl-C so the claim is released.
+  process.on('SIGTERM', handler);
+  return () => {
+    process.off('SIGINT', handler);
+    process.off('SIGTERM', handler);
+  };
 }
 
 interface Assignment {

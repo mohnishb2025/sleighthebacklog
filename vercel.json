@@ -1,0 +1,26 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "echo no install needed",
+  "buildCommand": "echo no build needed",
+  "outputDirectory": "daemons-home",
+  "ignoreCommand": "git diff --quiet HEAD^ HEAD -- vercel.json daemons daemons-home head-elf krampus .factory",
+  "daemons": {
+    "head-elf": {
+      "root": "daemons/",
+      "entrypoint": "Dockerfile",
+      "command": ["sh", "/app/start.sh", "head-elf"],
+      "instances": { "iad1": 1 },
+      "resources": { "requests": { "memory": "4Gi" } },
+      "terminationGracePeriodSeconds": 60
+    },
+    "krampus": {
+      "root": "daemons/",
+      "entrypoint": "Dockerfile",
+      "command": ["sh", "/app/start.sh", "krampus"],
+      "instances": { "iad1": 1 },
+      "resources": { "requests": { "memory": "4Gi" } },
+      "terminationGracePeriodSeconds": 60
+    }
+  }
+}
