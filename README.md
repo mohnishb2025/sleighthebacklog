@@ -270,6 +270,12 @@ It may not run anything or read outside that folder. The rules in [`.factory/dro
 
 States are matched by name ("Todo", "In Progress", "In Review", "Done") and fall back to Linear's state types, so renamed workflows still work. Head Elf logs `mirroring toys to Linear team …` when it starts, which confirms the key and team.
 
+**Wishes from Linear:** in the mirrored team, label an issue **`wish`**. Head Elf creates the label if it's missing. About once a minute, Head Elf takes the oldest unstarted `wish` issue that isn't linked to the workshop yet:
+- **Criteria:** if the description has bullet or checkbox lines, they become the acceptance criteria as written, with no model call. A `gameplay`, `ui` or `fx` label sets the skill (default `gameplay`). Otherwise a model (`HEAD_ELF_WISH_MODEL`, default `claude-sonnet-5`) writes 1 to 3 testable criteria.
+- **Filing:** the wish goes on the Nice List and the issue is linked to the toy's timeline. The mirror then keeps moving that same issue.
+- **Not a wish:** the issue gets a comment saying why, and a "not taken" link so it isn't retried.
+- **Limit:** at most `LINEAR_WISHES_PER_HOUR` (default 6) issues per hour.
+
 **Gold and real cost:**
 - **Gold:** every elf starts with 100. Krampus settles the winning bid on each attempt: **+bid on PASS, −ceil(bid/2) on BROKEN**. A send-back for a merge conflict costs nothing. He posts a `payout` reply on the thread, and the dashboard rebuilds the ledger from awards and verdicts on Board.
 - **Real cost:** droid reports `factory_credits` on every run. Quotes, builds and playtests (vision check included) record them on their replies. The dashboard shows each toy's cost and each elf's average build cost next to its gold.

@@ -27,6 +27,17 @@ export interface LinearIssue {
   url: string;
 }
 
+export interface LinearWishIssue {
+  id: string;
+  identifier: string;
+  title: string;
+  description: string;
+  url: string;
+  createdAt: string;
+  labels: string[];
+  attachmentUrls: string[];
+}
+
 export interface ToyInfo {
   toyId: string;
   title: string;
@@ -161,6 +172,59 @@ export class Linear {
       { issueId: issue.id, url: this.toyUrl(toy.toyId), title: 'Night Workshop timeline' },
     );
     return { id: issue.id, identifier: String(issue.identifier), url: String(issue.url) };
+  }
+
+  /** Links an issue to a URL (shown on the issue as an attachment). */
+  async linkIssue(issueId: string, url: string, title: string): Promise<void> {
+    await this.gql(
+      'mutation($issueId: String!, $url: String!, $title: String) { attachmentLinkURL(issueId: $issueId, url: $url, title: $title) { success } }',
+      { issueId, url, title },
+    );
+  }
+
+  /** Makes sure the team has a label called `name`, creating it when missing. */
+  async ensureLabel(name: string): Promise<void> {
+    const team = await this.team();
+    const data = await this.gql<{ team: { labels: { nodes: unknown[] } } }>('query($id: String!) { team(id: $id) { labels(first: 250) { nodes { id name } } } }', {
+      id: team.id,
+    });
+    if (data.team.labels.nodes.some((l) => isRecord(l) && typeof l.name === 'string' && l.name.toLowerCase() === name.toLowerCase())) return;
+    await this.gql('mutation($input: IssueLabelCreateInput!) { issueLabelCreate(input: $input) { success } }', {
+      input: { name, teamId: team.id, color: '#F5B942', description: 'Put this on the Night Workshop Nice List' },
+    });
+  }
+
+  /** Unstarted issues in the team carrying `label`, with their labels and linked URLs, oldest first. */
+  async issuesWithLabel(label: string): Promise<LinearWishIssue[]> {
+    const team = await this.team();
+    const data = await this.gql<{ issues: { nodes: unknown[] } }>(
+      `query($teamId: ID!, $label: String!) {
+        issues(first: 25, orderBy: createdAt, filter: {
+          team: { id: { eq: $teamId } },
+          labels: { some: { name: { eqIgnoreCase: $label } } },
+          state: { type: { in: ["backlog", "unstarted", "triage"] } }
+        }) { nodes { id identifier title description url createdAt labels { nodes { name } } attachments { nodes { url } } } }
+      }`,
+      { teamId: team.id, label },
+    );
+    return data.issues.nodes
+      .filter(isRecord)
+      .map((n) => ({
+        id: String(n.id),
+        identifier: String(n.identifier),
+        title: String(n.title ?? ''),
+        description: typeof n.description === 'string' ? n.description : '',
+        url: String(n.url),
+        createdAt: String(n.createdAt ?? ''),
+        labels: (isRecord(n.labels) && Array.isArray(n.labels.nodes) ? n.labels.nodes : []).filter(isRecord).map((l) => String(l.name)),
+        attachmentUrls: (isRecord(n.attachments) && Array.isArray(n.attachments.nodes) ? n.attachments.nodes : []).filter(isRecord).map((a) => String(a.url)),
+      }))
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  }
+
+  /** The base URL of the dashboard (also the prefix of every toy link). */
+  get workshop(): string {
+    return this.workshopUrl;
   }
 
   async moveTo(issueId: string, step: Step): Promise<void> {

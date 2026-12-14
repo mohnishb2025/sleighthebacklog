@@ -7,6 +7,7 @@ import { exec } from './exec.ts';
 import { Git } from './git.ts';
 import { GitHub } from './github.ts';
 import { linearFromEnv } from './linear.ts';
+import { intakeLinearWishes, WISH_LABEL } from './linear-intake.ts';
 import { log, logError } from './log.ts';
 import { awardHeadline, awardPayload, bidHeadline, runAuction } from './market.ts';
 import { runBuildPipeline, type WinningBid } from './pipeline.ts';
@@ -205,16 +206,50 @@ async function cmdRun(config: Config, argv: string[]): Promise<number> {
     '[head-elf]',
     `watching ${config.channel} with ${values.elf ? `${pickElf(elves, values.elf).name} only` : `market ${config.market} (${elves.map((e) => e.name).join(', ')})`}`,
   );
-  const linear = linearFromEnv();
+  let linear = linearFromEnv();
   if (linear) {
     // Also proves the key and team work every time Head Elf starts.
-    await linear
+    const ok = await linear
       .team()
-      .then((t) => log('[head-elf]', `mirroring toys to Linear team ${t.name} (${t.key})`))
-      .catch((err: unknown) => logError('[head-elf]', `Linear mirror off: ${errorMessage(err)}`));
+      .then((t) => {
+        log('[head-elf]', `mirroring toys to Linear team ${t.name} (${t.key}); issues labeled "${WISH_LABEL}" become wishes`);
+        return true;
+      })
+      .catch((err: unknown) => {
+        logError('[head-elf]', `Linear mirror off: ${errorMessage(err)}`);
+        return false;
+      });
+    if (ok) await linear.ensureLabel(WISH_LABEL).catch((err: unknown) => logError('[head-elf]', `could not create the "${WISH_LABEL}" label: ${errorMessage(err)}`));
+    else linear = null;
   }
+  // Linear wish intake: look about once a minute, file at most one issue per look and LINEAR_WISHES_PER_HOUR per hour.
+  const intakePerHour = Number(process.env.LINEAR_WISHES_PER_HOUR ?? '6') || 6;
+  const intakeTimes: number[] = [];
+  let lastIntake = 0;
+  const intake = async () => {
+    const now = Date.now();
+    if (!linear || now - lastIntake < 60_000) return;
+    lastIntake = now;
+    while (intakeTimes.length && now - (intakeTimes[0] as number) > 60 * 60_000) intakeTimes.shift();
+    const filed = await intakeLinearWishes(
+      {
+        linear,
+        board,
+        channel: config.channel,
+        exec,
+        droidPath: config.droidPath,
+        model: process.env.HEAD_ELF_WISH_MODEL?.trim() || 'claude-sonnet-5',
+        workDir: path.join(config.worktreeRoot, '.intake'),
+        log: (m) => log('[head-elf]', m),
+        logError: (m) => logError('[head-elf]', m),
+      },
+      Math.min(1, intakePerHour - intakeTimes.length),
+    );
+    for (let i = 0; i < filed; i++) intakeTimes.push(now);
+  };
   try {
     while (!controller.signal.aborted) {
+      await intake();
       let task: BoardMessage | null = null;
       try {
         const ready = await board.listTasks(config.channel, { state: 'ready', label: 'kind=build' });
