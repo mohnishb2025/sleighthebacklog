@@ -5,7 +5,7 @@ import { exec } from '../../head-elf/src/exec.ts';
 import { logError } from '../../head-elf/src/log.ts';
 import { errorMessage } from '../../head-elf/src/util.ts';
 import { bypassSecret } from './env.ts';
-import { KRAMPUS_ROOT, REPO_ROOT, playOnce, runLoop, type Deps, type KrampusConfig } from './krampus.ts';
+import { KRAMPUS_ROOT, REPO_ROOT, dryRun, playOnce, runLoop, type Deps, type KrampusConfig } from './krampus.ts';
 import { runPlaytest } from './runner.ts';
 import { smokePlaytest } from './smoke.ts';
 
@@ -13,6 +13,7 @@ const HELP = `Krampus, the Night Workshop playtester
 
 Usage:
   pnpm krampus once <playtestTaskId>   Claim one playtest task, write and run its playtest, post the verdict
+  pnpm krampus dry <playtestTaskId>    Write and run a playtest for a task without claiming, posting or merging
   pnpm krampus run                     Claim ready playtest tasks in the channel every 15 s until stopped
   pnpm krampus smoke <url>             Built-in two-assertion playtest against a URL; writes replay.gif only
   pnpm krampus --help                  Show this help
@@ -69,6 +70,12 @@ async function main(argv: string[]): Promise<number> {
     if (!arg) throw new Error('usage: pnpm krampus once <playtestTaskId>');
     const outcome = await playOnce(deps(), arg);
     console.log(JSON.stringify(outcome, null, 2));
+    return 0;
+  }
+  if (cmd === 'dry') {
+    if (!arg) throw new Error('usage: pnpm krampus dry <playtestTaskId>');
+    const result = await dryRun(deps(), arg);
+    console.log(JSON.stringify(result, null, 2));
     return 0;
   }
   if (cmd === 'run') {

@@ -73,6 +73,12 @@ export function authorPrompt(wish: Wish): string {
     'Write a playtest for the toy described in card.md.',
     '',
     'Read TESTING.md (the game test API and rules), card.md (the toy) and playtest-template.ts, then create playtest.ts in this folder.',
+    'Also read build-notes.md (what the elf says it built) and state-sample.json (real `state()` output from this preview, at the title screen and after about 3 s of play; long arrays are cut to their first items), when they exist.',
+    '',
+    'Finding the feature:',
+    '- Use build-notes.md and state-sample.json to find exactly where the feature lives in `state()` (for example `state().fx.sled`), and read it from that path.',
+    '- Test the feature the card describes. Never use a different object as a stand-in (for example the player sleigh for a new sled). If the feature is not in `state()`, fail its criterion with the detail "feature not found in state()" plus the top-level state keys you saw.',
+    '- Only the card\'s criteria may fail the toy. Do not assert on existing game mechanics the card does not mention (player gravity, flaps, landing on roofs, crashes). If you probe them anyway, name that assertion "Hostile: ..." so it counts as a warning.',
     '',
     'Requirements:',
     '- `export default async function playtest(page, game): Promise<Assertion[]>`, shaped like playtest-template.ts. Keep the types inline; import nothing.',
@@ -88,13 +94,27 @@ export function authorPrompt(wish: Wish): string {
   ].join('\n');
 }
 
-/** Fills the workspace with exactly TESTING.md, card.md and playtest-template.ts. */
-export function prepareWorkspace(dir: string, testingMdPath: string, wish: Wish): void {
+/** What Krampus learned about the build before writing its playtest. */
+export interface BuildContext {
+  /** The elf's progress notes from the build thread, newest last. */
+  notes?: string[];
+  /** JSON of real `state()` samples taken from the preview. */
+  stateSample?: string | null;
+}
+
+export function buildNotesMarkdown(notes: string[]): string {
+  return ['# Build notes', '', 'What the elf posted on the build thread while building this toy:', '', ...notes.map((n) => `- ${n}`), ''].join('\n');
+}
+
+/** Fills the workspace with TESTING.md, card.md and playtest-template.ts, plus build-notes.md and state-sample.json when known. */
+export function prepareWorkspace(dir: string, testingMdPath: string, wish: Wish, context: BuildContext = {}): void {
   fs.rmSync(dir, { recursive: true, force: true });
   fs.mkdirSync(dir, { recursive: true });
   fs.copyFileSync(testingMdPath, path.join(dir, 'TESTING.md'));
   fs.writeFileSync(path.join(dir, 'card.md'), cardMarkdown(wish));
   fs.writeFileSync(path.join(dir, 'playtest-template.ts'), PLAYTEST_TEMPLATE);
+  if (context.notes && context.notes.length > 0) fs.writeFileSync(path.join(dir, 'build-notes.md'), buildNotesMarkdown(context.notes));
+  if (context.stateSample) fs.writeFileSync(path.join(dir, 'state-sample.json'), context.stateSample);
 }
 
 export interface AuthorArgs {
@@ -117,13 +137,14 @@ export interface WritePlaytestOptions extends Omit<AuthorArgs, 'promptFile' | 'c
   workspaceDir: string;
   testingMdPath: string;
   wish: Wish;
+  context?: BuildContext;
   timeoutMs: number;
   signal?: AbortSignal;
 }
 
 /** Runs the Krampus droid in its sealed workspace and returns the path of the playtest.ts it wrote. */
 export async function writePlaytest(execFn: ExecFn, opts: WritePlaytestOptions): Promise<string> {
-  prepareWorkspace(opts.workspaceDir, opts.testingMdPath, opts.wish);
+  prepareWorkspace(opts.workspaceDir, opts.testingMdPath, opts.wish, opts.context);
   const promptFile = `${opts.workspaceDir}.prompt.md`;
   fs.writeFileSync(promptFile, authorPrompt(opts.wish));
   const res = await execFn(opts.droidPath, authorArgs({ ...opts, cwd: opts.workspaceDir, promptFile }), {

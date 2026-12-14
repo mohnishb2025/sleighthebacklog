@@ -54,6 +54,51 @@ export interface PlaytestTarget {
   wish: Wish;
   prUrl: string | null;
   previewUrl: string | null;
+  /** First line of each progress reply on the build thread: what the elf says it built. */
+  buildNotes: string[];
+}
+
+/** First lines of the build thread's progress replies, oldest first. */
+export function buildNotes(replies: BoardMessage[]): string[] {
+  return replies
+    .filter((r) => r.labels.kind === 'progress')
+    .map((r) => (r.text ?? '').split('\n')[0]?.trim() ?? '')
+    .filter((line) => line.length > 0);
+}
+
+/** Cuts long arrays so a state sample stays small enough to read. */
+function compactState(_key: string, value: unknown): unknown {
+  if (Array.isArray(value) && value.length > 4) return [...value.slice(0, 3), `...(${value.length} items in all)`];
+  return value;
+}
+
+/** Real `state()` from the preview at the title screen and after about 3 s of play, as JSON; null if it cannot be read. */
+export async function sampleState(previewUrl: string, outDir: string, bypassSecret?: string): Promise<string | null> {
+  let sample: unknown = null;
+  try {
+    await runPlaytest({
+      previewUrl,
+      prUrl: null,
+      outDir,
+      bypassSecret,
+      timeoutMs: 30_000,
+      playtest: async (_page, game) => {
+        await game.ready();
+        await game.pause();
+        await game.seed(42);
+        const title = await game.state();
+        for (let i = 0; i < 9; i++) {
+          await game.press('Space');
+          await game.step(20);
+        }
+        sample = { titleScreen: title, afterAbout3sOfPlay: await game.state() };
+        return [];
+      },
+    });
+  } catch (err) {
+    logError(PROFILE, `could not sample state from ${previewUrl}: ${errorMessage(err)}`);
+  }
+  return sample ? JSON.stringify(sample, compactState, 2) : null;
 }
 
 /** Reads the playtest task and its build thread into everything a playtest needs. */
@@ -71,6 +116,7 @@ export async function resolveTarget(board: Board, playtest: BoardMessage): Promi
     wish: parseWish(build.message.text),
     prUrl: preview?.prUrl ?? null,
     previewUrl: preview?.previewUrl ?? null,
+    buildNotes: buildNotes(build.replies),
   };
 }
 
@@ -142,6 +188,36 @@ async function retryOrGiveUp(deps: Deps, t: PlaytestTarget, v: Verdict): Promise
   return { buildTaskId: build.id, playtestTaskId: playtest.id };
 }
 
+/** Writes and runs a playtest for a task without claiming, posting, merging or retrying. */
+export async function dryRun(deps: Deps, playtestTaskId: string): Promise<Verdict | { blocked: string }> {
+  const { board, config } = deps;
+  const t = await resolveTarget(board, (await board.read(playtestTaskId)).message);
+  if (!t.previewUrl) return { blocked: 'the build thread has no preview URL' };
+  const id = `dry-${shortId(playtestTaskId)}`;
+  const scope = `${PROFILE} ${id}`;
+  log(scope, 'sampling state() from the preview');
+  const stateSample = await sampleState(t.previewUrl, path.join(config.outputRoot, id, 'state-sample'), config.bypassSecret);
+  log(scope, 'writing the playtest with the Krampus droid');
+  const file = await writePlaytest(deps.exec, {
+    droidPath: config.droidPath,
+    workspaceDir: path.join(config.workspaceRoot, id),
+    testingMdPath: config.testingMd,
+    wish: t.wish,
+    context: { notes: t.buildNotes, stateSample },
+    model: config.model,
+    reasoning: config.reasoning,
+    droidFile: config.droidFile,
+    timeoutMs: config.droidTimeoutMs,
+  });
+  log(scope, `playing ${t.previewUrl}`);
+  const outDir = path.join(config.outputRoot, id);
+  const v = await runPlaytest({ previewUrl: t.previewUrl, prUrl: t.prUrl, playtest: await loadPlaytest(file), outDir, bypassSecret: config.bypassSecret });
+  fs.mkdirSync(outDir, { recursive: true });
+  fs.writeFileSync(path.join(outDir, 'verdict.json'), JSON.stringify(v, null, 2));
+  log(scope, verdictHeadline(v));
+  return v;
+}
+
 /** Plays one playtest task end to end: claim, write, run, post, then ship, retry or release. */
 export async function playOnce(deps: Deps, playtestTaskId: string, opts: { alreadyClaimed?: boolean } = {}): Promise<Outcome> {
   const { board, config } = deps;
@@ -173,12 +249,15 @@ export async function playOnce(deps: Deps, playtestTaskId: string, opts: { alrea
 
     const id = shortId(playtestTaskId);
     const workspaceDir = path.join(config.workspaceRoot, id);
+    log(scope, 'sampling state() from the preview');
+    const stateSample = await sampleState(t.previewUrl, path.join(config.outputRoot, id, 'state-sample'), config.bypassSecret);
     log(scope, 'writing the playtest with the Krampus droid');
     const file = await writePlaytest(deps.exec, {
       droidPath: config.droidPath,
       workspaceDir,
       testingMdPath: config.testingMd,
       wish: t.wish,
+      context: { notes: t.buildNotes, stateSample },
       model: config.model,
       reasoning: config.reasoning,
       droidFile: config.droidFile,
