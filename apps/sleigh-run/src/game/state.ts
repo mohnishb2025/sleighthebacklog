@@ -1,4 +1,4 @@
-import { BASE_SPEED, PLAYER_START_Y, PLAYER_X } from './constants';
+import { BASE_SPEED, GROUND_Y, PLAYER_START_Y, PLAYER_X } from './constants';
 import { seedToRngState } from './rng';
 import { launchSled } from './systems/sled';
 import { fillWorld } from './systems/spawn';
@@ -20,6 +20,24 @@ export interface Chimney {
   offset: number;
   width: number;
   height: number;
+}
+
+/** A Christmas tree planted on the ground in a gap between two roofs. Visual only, no collision. */
+export interface Tree {
+  id: number;
+  /** Left edge, canvas px. Scrolls with the world. */
+  x: number;
+  /** Top of the tip, canvas px (y + height === baseY). */
+  y: number;
+  width: number;
+  /** Trunk base to tip, px. */
+  height: number;
+  /** Bottom of the trunk, canvas px. Always equals groundY. */
+  baseY: number;
+  /** Foliage colour, a green. */
+  color: string;
+  /** True when the trunk base rests on the ground (baseY === groundY). */
+  planted: boolean;
 }
 
 export interface Roof {
@@ -90,11 +108,15 @@ export interface GameState {
   /** Seed the run was created from; R restarts with the same seed. */
   seed: number;
   rngState: number;
-  /** Next id for spawned roofs and presents. */
+  /** Next id for spawned roofs, presents and trees. */
   nextId: number;
+  /** y of the ground line (the canvas bottom, where the roofs also stand); trees are planted on it. */
+  groundY: number;
   player: Player;
   roofs: Roof[];
   presents: Present[];
+  /** Christmas trees on the ground, one in each gap between roofs. */
+  trees: Tree[];
   /** The background sled. On screen from the start; moves only while playing. */
   sled: Sled;
   settings: Settings;
@@ -114,10 +136,17 @@ export function createInitialState(seed: number): GameState {
     seed,
     rngState: seedToRngState(seed),
     nextId: 1,
+    groundY: GROUND_Y,
     player: { x: PLAYER_X, y: PLAYER_START_Y, vy: 0, cooldownMs: 0 },
     // A long, low first roof under the sleigh so every run starts fair.
-    roofs: [{ id: 0, x: -40, width: 560, height: 90, chimney: { offset: 380, width: 24, height: 30 } }],
+    roofs: [
+      {
+        id: 0, x: -40, width: 560, height: 90,
+        chimney: { offset: 380, width: 24, height: 30 },
+      },
+    ],
     presents: [],
+    trees: [],
     settings: { reducedMotion: false },
     sled: launchSled(seed, 1),
     fx: {},

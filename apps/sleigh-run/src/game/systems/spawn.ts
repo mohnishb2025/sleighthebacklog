@@ -1,7 +1,7 @@
 import type { StepInput } from '../actions';
-import { HEIGHT, WIDTH } from '../constants';
+import { HEIGHT, PALETTE, TREE_HEIGHT, TREE_WIDTH, WIDTH } from '../constants';
 import { createRng } from '../rng';
-import type { GameState, Present, Roof } from '../state';
+import type { GameState, Present, Roof, Tree } from '../state';
 
 export const ROOF_MIN_WIDTH = 140;
 export const ROOF_MAX_WIDTH = 280;
@@ -20,18 +20,35 @@ const CULL_MARGIN = 40;
 const PRESENT_TOP = 90;
 const PRESENT_ROOF_CLEARANCE = 50;
 
-/** Removes off-screen roofs and presents and spawns new ones ahead. */
+/** Removes off-screen roofs, presents and trees and spawns new ones ahead. */
 export function spawn(state: GameState, _input: StepInput, _dt: number): GameState {
   const roofs = state.roofs.filter((r) => r.x + r.width > -CULL_MARGIN);
   const presents = state.presents.filter((p) => p.x > -CULL_MARGIN);
-  return fillWorld({ ...state, roofs, presents });
+  const trees = state.trees.filter((t) => t.x + t.width > -CULL_MARGIN);
+  return fillWorld({ ...state, roofs, presents, trees });
 }
 
-/** Appends roofs (and presents in the gaps) until the world reaches past the right edge. */
+/** A tree whose trunk base rests on the ground line, with its left edge at x. */
+export function plantTree(id: number, x: number, groundY: number): Tree {
+  const baseY = groundY;
+  return {
+    id,
+    x,
+    y: baseY - TREE_HEIGHT,
+    width: TREE_WIDTH,
+    height: TREE_HEIGHT,
+    baseY,
+    color: PALETTE.pine,
+    planted: baseY === groundY,
+  };
+}
+
+/** Appends roofs (with a tree and maybe a present in each gap) until the world reaches past the right edge. */
 export function fillWorld(state: GameState): GameState {
   const rng = createRng(state.rngState);
   const roofs: Roof[] = [...state.roofs];
   const presents: Present[] = [...state.presents];
+  const trees: Tree[] = [...state.trees];
   let nextId = state.nextId;
 
   const last = roofs[roofs.length - 1];
@@ -63,11 +80,16 @@ export function fillWorld(state: GameState): GameState {
       presents.push({ id: nextId++, x: lastRight + gap / 2, y: Math.round(rng.range(PRESENT_TOP, lowest)) });
     }
 
-    const roof: Roof = { id: nextId++, x, width, height, chimney };
+    // Placed from the gap alone, not the PRNG, so trees do not shift the roof layout for a seed.
+    // ROOF_MIN_GAP > TREE_WIDTH, so every gap has room for a tree on the ground.
+    trees.push(plantTree(nextId++, lastRight + (gap - TREE_WIDTH) / 2, state.groundY));
+
+    const id = nextId++;
+    const roof: Roof = { id, x, width, height, chimney };
     roofs.push(roof);
     lastRight = x + width;
     lastHeight = height;
   }
 
-  return { ...state, roofs, presents, nextId, rngState: rng.state };
+  return { ...state, roofs, presents, trees, nextId, rngState: rng.state };
 }
