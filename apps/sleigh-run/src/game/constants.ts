@@ -12,7 +12,10 @@ export const GRAVITY = 1100;
 /** Vertical velocity set by an impulse, px/s (negative is up). */
 export const FLAP_VELOCITY = -380;
 export const MAX_FALL_SPEED = 650;
+/** Time in ms for one spent boost charge to regenerate. */
 export const FLAP_COOLDOWN_MS = 200;
+/** Boost charges the sleigh can hold; each Space press spends one. */
+export const MAX_BOOSTS = 2;
 
 /** World scroll speed, px/s. */
 export const BASE_SPEED = 220;

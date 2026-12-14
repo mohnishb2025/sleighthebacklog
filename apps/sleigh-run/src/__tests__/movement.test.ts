@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { pressing } from '../game/actions';
-import { FLAP_COOLDOWN_MS, FLAP_VELOCITY } from '../game/constants';
+import { FLAP_COOLDOWN_MS, FLAP_VELOCITY, MAX_BOOSTS } from '../game/constants';
 import { STEP_MS } from '../game/loop';
 import { createInitialState } from '../game/state';
 import { playing, step, stepN } from './helpers';
@@ -37,31 +37,37 @@ describe('movement', () => {
     expect(boosted.player.cooldownMs).toBe(FLAP_COOLDOWN_MS);
   });
 
-  it('respects the 200 ms cooldown between impulses', () => {
+  it('a spent boost charge regenerates after 200 ms', () => {
     const cooldownSteps = Math.round(FLAP_COOLDOWN_MS / STEP_MS); // 12 fixed steps
     const first = step(playing(1), pressing('flap'));
     expect(first.player.vy).toBe(FLAP_VELOCITY);
-    const at = (s: { tick: number }) => s.tick - first.tick; // steps since the first impulse
+    expect(first.player.boostsLeft).toBe(MAX_BOOSTS - 1);
 
-    // A press 100 ms later is ignored: gravity keeps acting.
-    let s = stepN(first, cooldownSteps / 2 - 1);
+    // Draining the remaining charge(s) with rapid presses still gives an impulse each time.
+    let s = first;
+    for (let i = 1; i < MAX_BOOSTS; i++) {
+      s = step(s, pressing('flap'));
+      expect(s.player.vy).toBe(FLAP_VELOCITY);
+    }
+    expect(s.player.boostsLeft).toBe(0);
+
+    // With no charges left, a press does nothing: gravity keeps acting.
     const before = s.player.vy;
-    s = step(s, pressing('flap'));
-    expect(at(s)).toBe(cooldownSteps / 2);
-    expect(s.player.vy).toBeGreaterThan(before);
+    const empty = step(s, pressing('flap'));
+    expect(empty.player.vy).toBeGreaterThan(before);
+    expect(empty.player.boostsLeft).toBe(0);
 
-    // One step short of 200 ms: still ignored.
-    s = stepN(s, cooldownSteps / 2 - 2);
-    const late = step(s, pressing('flap'));
-    expect(at(late)).toBe(cooldownSteps - 1);
-    expect(late.player.vy).toBeGreaterThan(s.player.vy);
-    expect(late.player.cooldownMs).toBeGreaterThan(0);
+    // One step short of a full 200 ms regen (counted from the first impulse): still no charge.
+    let waited = stepN(empty, cooldownSteps - 3);
+    expect(waited.player.boostsLeft).toBe(0);
 
-    // Exactly 200 ms after the first impulse: accepted.
-    const ok = step(step(s), pressing('flap'));
-    expect(at(ok)).toBe(cooldownSteps);
-    expect(ok.player.vy).toBe(FLAP_VELOCITY);
-    expect(ok.player.cooldownMs).toBe(FLAP_COOLDOWN_MS);
+    // One more step completes the 200 ms regen window: a charge comes back.
+    waited = step(waited);
+    expect(waited.player.boostsLeft).toBe(1);
+
+    const recharged = step(waited, pressing('flap'));
+    expect(recharged.player.vy).toBe(FLAP_VELOCITY);
+    expect(recharged.player.boostsLeft).toBe(0);
   });
   it('scroll speed rises slowly over time', () => {
     const start = playing(1);

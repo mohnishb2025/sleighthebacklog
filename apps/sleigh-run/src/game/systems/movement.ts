@@ -3,6 +3,7 @@ import {
   FLAP_COOLDOWN_MS,
   FLAP_VELOCITY,
   GRAVITY,
+  MAX_BOOSTS,
   MAX_FALL_SPEED,
   MAX_SPEED,
   PLAYER_HALF_H,
@@ -10,19 +11,38 @@ import {
 } from '../constants';
 import type { GameState } from '../state';
 
-/** Gravity, the Space impulse with its cooldown, and world scrolling. dt is in seconds. */
+/**
+ * Gravity, the Space boost and world scrolling. dt is in seconds.
+ *
+ * The sleigh holds up to MAX_BOOSTS boost charges. Each Space press that
+ * finds a charge available spends it for an upward impulse, so two presses
+ * in quick succession ("double boost") both work, letting the player
+ * recover from a bad jump. A spent charge regenerates after FLAP_COOLDOWN_MS
+ * of game time, so steady single taps (no faster than one per cooldown
+ * window) can still fly indefinitely, same as before this feature.
+ */
 export function movement(state: GameState, input: StepInput, dt: number): GameState {
   const dtMs = dt * 1000;
   const p = state.player;
 
-  let cooldownMs = p.cooldownMs - dtMs;
-  // Float steps of 1000/60 ms do not sum exactly to 200 ms.
-  if (cooldownMs < 1e-6) cooldownMs = 0;
+  let boostsLeft = p.boostsLeft;
+  let cooldownMs = p.cooldownMs;
+  if (boostsLeft < MAX_BOOSTS) {
+    cooldownMs -= dtMs;
+    // Float steps of 1000/60 ms do not sum exactly to 0.
+    if (cooldownMs < 1e-6) {
+      boostsLeft += 1;
+      cooldownMs = boostsLeft < MAX_BOOSTS ? FLAP_COOLDOWN_MS : 0;
+    }
+  } else {
+    cooldownMs = 0;
+  }
 
   let vy = Math.min(MAX_FALL_SPEED, p.vy + GRAVITY * dt);
-  if (wasPressed(input, 'flap') && cooldownMs === 0) {
+  if (wasPressed(input, 'flap') && boostsLeft > 0) {
     vy = FLAP_VELOCITY;
-    cooldownMs = FLAP_COOLDOWN_MS;
+    boostsLeft -= 1;
+    if (cooldownMs === 0) cooldownMs = FLAP_COOLDOWN_MS;
   }
 
   let y = p.y + vy * dt;
@@ -39,7 +59,7 @@ export function movement(state: GameState, input: StepInput, dt: number): GameSt
     speed,
     distance: state.distance + dx,
     elapsedMs: state.elapsedMs + dtMs,
-    player: { ...p, y, vy, cooldownMs },
+    player: { ...p, y, vy, cooldownMs, boostsLeft },
     roofs: state.roofs.map((r) => ({ ...r, x: r.x - dx })),
     presents: state.presents.map((pr) => ({ ...pr, x: pr.x - dx })),
   };

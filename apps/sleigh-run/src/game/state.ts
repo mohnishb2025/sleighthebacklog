@@ -1,4 +1,4 @@
-import { BASE_SPEED, PLAYER_START_Y, PLAYER_X } from './constants';
+import { BASE_SPEED, MAX_BOOSTS, PLAYER_START_Y, PLAYER_X } from './constants';
 import { seedToRngState } from './rng';
 import { fillWorld } from './systems/spawn';
 
@@ -10,8 +10,10 @@ export interface Player {
   y: number;
   /** Vertical velocity in px/s, positive is down. */
   vy: number;
-  /** Time left before another impulse is allowed. */
+  /** Time left before a spent boost charge regenerates. 0 when boostsLeft is at MAX_BOOSTS. */
   cooldownMs: number;
+  /** Boost charges available; a Space press spends one for an upward impulse. Regenerates over time up to MAX_BOOSTS. */
+  boostsLeft: number;
 }
 
 export interface Chimney {
@@ -96,7 +98,7 @@ export function createInitialState(seed: number): GameState {
     seed,
     rngState: seedToRngState(seed),
     nextId: 1,
-    player: { x: PLAYER_X, y: PLAYER_START_Y, vy: 0, cooldownMs: 0 },
+    player: { x: PLAYER_X, y: PLAYER_START_Y, vy: 0, cooldownMs: 0, boostsLeft: MAX_BOOSTS },
     // A long, low first roof under the sleigh so every run starts fair.
     roofs: [{ id: 0, x: -40, width: 560, height: 90, chimney: { offset: 380, width: 24, height: 30 } }],
     presents: [],
