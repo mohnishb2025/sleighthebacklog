@@ -13,6 +13,7 @@ import { loadPlaytest, writePlaytest } from './author.ts';
 import { latestPreview } from './preview.ts';
 import { runPlaytest } from './runner.ts';
 import { runVisionCheck } from './vision.ts';
+import { onDutyMessage, postToDiscord, verdictMessage } from './discord.ts';
 import { firstFailure, MAX_ATTEMPTS, parseAttempt, retryPair, verdictHeadline, verdictMarkdown, type Verdict } from './verdict.ts';
 
 export const KRAMPUS_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -38,6 +39,10 @@ export interface KrampusConfig {
   bypassSecret?: string;
   /** Model for the advisory vision check on key frames, or `off`. */
   visionModel: string;
+  /** Discord webhook for verdict posts; unset turns them off. Never logged. */
+  discordWebhookUrl?: string;
+  /** The public dashboard, for links in Discord posts. */
+  workshopUrl: string;
 }
 
 export interface Deps {
@@ -191,6 +196,30 @@ async function say(deps: Deps, threadId: string, kind: 'verdict' | 'shipped' | '
   return retrying(`Board ${kind} reply`, () =>
     deps.board.reply(threadId, formatReply(headline, payload), { as: PROFILE, labels: replyLabels(kind, toyId), attach }),
   );
+}
+
+/** Tells the Discord channel about a verdict, with the replay GIF. Best effort: never throws. */
+async function notifyDiscord(deps: Deps, t: PlaytestTarget, v: Verdict, shippedUrl: string | null): Promise<void> {
+  const url = deps.config.discordWebhookUrl;
+  if (!url || v.verdict === 'BLOCKED') return;
+  const goldDelta = t.award ? payoutDelta(v.verdict, t.award.gold) : null;
+  const message = verdictMessage({
+    verdict: v,
+    title: t.wish.title,
+    toyId: t.toyId,
+    attempt: t.attempt,
+    elf: t.award?.elf ?? null,
+    bid: t.award?.gold ?? null,
+    goldDelta,
+    shippedUrl,
+    workshopUrl: deps.config.workshopUrl,
+    hasGif: Boolean(v.gifPath),
+  });
+  try {
+    await postToDiscord(url, message, v.gifPath);
+  } catch (err) {
+    logError(PROFILE, `could not post to Discord: ${errorMessage(err)}`);
+  }
 }
 
 /** Posts the gold change for this verdict on the build thread. Best effort: the ledger is read from verdicts anyway. */
@@ -397,6 +426,7 @@ export async function playOnce(deps: Deps, playtestTaskId: string, opts: { alrea
       finished = true;
       const mergeCommit = await ship(deps, t);
       await payOut(deps, t, 'PASS');
+      await notifyDiscord(deps, t, v, PRODUCTION_URL);
       try {
         await board.complete(playtestTaskId, verdictHeadline(v), { as: PROFILE });
       } catch (err) {
@@ -407,6 +437,7 @@ export async function playOnce(deps: Deps, playtestTaskId: string, opts: { alrea
     await board.fail(playtestTaskId, firstFailure(v), { as: PROFILE });
     finished = true;
     await payOut(deps, t, 'BROKEN');
+    await notifyDiscord(deps, t, v, null);
     return { status: 'broken', verdict: v, retry: await retryOrGiveUp(deps, t, v) };
   } finally {
     clearInterval(renew);
@@ -419,6 +450,12 @@ export async function playOnce(deps: Deps, playtestTaskId: string, opts: { alrea
 /** Claims ready playtest tasks as `krampus` until stopped, checking every `pollMs`. */
 export async function runLoop(deps: Deps, signal: AbortSignal): Promise<void> {
   log(PROFILE, `watching ${deps.config.channel} for playtest tasks`);
+  if (deps.config.discordWebhookUrl) {
+    // Also proves the webhook works every time Krampus starts.
+    await postToDiscord(deps.config.discordWebhookUrl, onDutyMessage(deps.config.workshopUrl))
+      .then(() => log(PROFILE, 'posted the on-duty message to Discord'))
+      .catch((err: unknown) => logError(PROFILE, `could not post to Discord: ${errorMessage(err)}`));
+  }
   while (!signal.aborted) {
     try {
       const task = await deps.board.claimReady(deps.config.channel, { as: PROFILE, label: 'kind=playtest', signal });

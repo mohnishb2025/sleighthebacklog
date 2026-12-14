@@ -483,6 +483,8 @@ Krampus only:
 | `KRAMPUS_MODEL` | `claude-opus-5-5` | Model that writes playtests (Factory). With AI Gateway use `anthropic/claude-opus-5.5`. |
 | `KRAMPUS_REASONING` | `medium` | Reasoning effort for that droid |
 | `KRAMPUS_VISION_MODEL` | `claude-sonnet-5` | Model for the advisory vision check; `off` skips it |
+| `DISCORD_WEBHOOK_URL` | unset | Discord channel webhook (env or `krampus/.env`). When set, Krampus posts every PASS and BROKEN, with the replay GIF, gold change and links, plus an "on duty" message each time he starts |
+| `WORKSHOP_URL` | `https://night-workshop-rosy.vercel.app` | Dashboard base URL used for timeline links in Discord posts |
 
 Workshop (dashboard) only:
 
@@ -530,6 +532,9 @@ Production environment variables the daemons need:
 | `GH_TOKEN` | Fine-grained token for this repo only: Contents read/write, Pull requests read/write, Issues read/write (PR labels), Deployments read |
 | `VERCEL_TOKEN` | Scoped to the team; used by `vercel board` |
 | `VERCEL_AUTOMATION_BYPASS_SECRET` | Krampus only |
+| `DISCORD_WEBHOOK_URL` | Optional; Krampus posts verdicts to that Discord channel |
+
+Environment variables belong to a deployment. After changing one, redeploy (`vercel deploy --prod --cwd cloud`); a restart alone keeps the old values.
 
 Test the image locally:
 

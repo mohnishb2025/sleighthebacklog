@@ -4,7 +4,8 @@ import { loadConfig } from '../../head-elf/src/config.ts';
 import { exec } from '../../head-elf/src/exec.ts';
 import { logError } from '../../head-elf/src/log.ts';
 import { errorMessage } from '../../head-elf/src/util.ts';
-import { bypassSecret } from './env.ts';
+import { DEFAULT_WORKSHOP_URL } from './discord.ts';
+import { bypassSecret, secretFrom } from './env.ts';
 import { KRAMPUS_ROOT, REPO_ROOT, dryRun, playOnce, runLoop, type Deps, type KrampusConfig } from './krampus.ts';
 import { runPlaytest } from './runner.ts';
 import { smokePlaytest } from './smoke.ts';
@@ -39,6 +40,8 @@ function krampusConfig(): KrampusConfig {
     droidFile: path.join(REPO_ROOT, '.factory', 'droids', 'krampus.md'),
     bypassSecret: bypassSecret(path.join(KRAMPUS_ROOT, '.env')),
     visionModel: process.env.KRAMPUS_VISION_MODEL?.trim() || 'claude-sonnet-5',
+    discordWebhookUrl: secretFrom('DISCORD_WEBHOOK_URL', path.join(KRAMPUS_ROOT, '.env')),
+    workshopUrl: (process.env.WORKSHOP_URL?.trim() || DEFAULT_WORKSHOP_URL).replace(/\/+$/, ''),
   };
 }
 
