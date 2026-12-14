@@ -7,7 +7,7 @@ describe('input', () => {
     expect(actionForKey(' ')).toBe('flap');
     expect(actionForKey('KeyR')).toBe('restart');
     expect(actionForKey('r')).toBe('restart');
-    expect(actionForKey('Escape')).toBeUndefined();
+    expect(actionForKey('Escape')).toBe('pause');
     expect(actionForKey('toString')).toBeUndefined();
   });
 

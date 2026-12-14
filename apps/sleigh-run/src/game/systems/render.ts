@@ -66,6 +66,7 @@ export function render(ctx: CanvasRenderingContext2D, state: GameState): void {
   drawHud(ctx, state);
   if (state.status === 'title') drawTitle(ctx);
   if (state.status === 'gameover') drawGameOver(ctx, state);
+  if (state.paused) drawPauseOverlay(ctx);
   ctx.restore();
 }
 
@@ -277,6 +278,19 @@ function drawTitle(ctx: CanvasRenderingContext2D): void {
   ctx.fillStyle = PALETTE.muted;
   ctx.font = `18px ${FONT}`;
   ctx.fillText('Collect presents. Mind the rooftops.', WIDTH / 2, HEIGHT / 2 + 62);
+}
+
+function drawPauseOverlay(ctx: CanvasRenderingContext2D): void {
+  drawPanel(ctx);
+  ctx.fillStyle = PALETTE.snow;
+  ctx.font = `bold 56px ${FONT}`;
+  ctx.fillText('PAUSED', WIDTH / 2, HEIGHT / 2 - 70);
+  ctx.fillStyle = PALETTE.amber;
+  ctx.font = `bold 28px ${FONT}`;
+  ctx.fillText('Resume (Esc)', WIDTH / 2, HEIGHT / 2);
+  ctx.fillStyle = PALETTE.muted;
+  ctx.font = `bold 24px ${FONT}`;
+  ctx.fillText('Restart (R)', WIDTH / 2, HEIGHT / 2 + 44);
 }
 
 function drawGameOver(ctx: CanvasRenderingContext2D, state: GameState): void {
