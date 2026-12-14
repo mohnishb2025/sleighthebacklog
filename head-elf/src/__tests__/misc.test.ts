@@ -10,7 +10,7 @@ describe('elves', () => {
   it('loads elves.json', () => {
     const elves = loadElves(path.join(PACKAGE_ROOT, 'elves.json'));
     expect(elves).toHaveLength(3);
-    expect(elves[1]).toEqual({ name: 'Sprocket', profile: 'elf-sprocket', droidModelId: 'anthropic/claude-opus-5.5', tagline: 'Steady work, fair price.' });
+    expect(elves[1]).toEqual({ name: 'Sprocket', profile: 'elf-sprocket', droidModelId: 'claude-opus-5-5', tagline: 'Steady work, fair price.' });
     expect(pickElf(elves).name).toBe('Tinsel');
     expect(pickElf(elves, 'sprocket').profile).toBe('elf-sprocket');
     expect(pickElf(elves, 'elf-holly').name).toBe('Holly');

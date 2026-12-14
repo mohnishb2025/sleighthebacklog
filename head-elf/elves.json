@@ -2,19 +2,19 @@
   {
     "name": "Tinsel",
     "profile": "elf-tinsel",
-    "droidModelId": "anthropic/claude-sonnet-5.5",
+    "droidModelId": "claude-sonnet-5",
     "tagline": "Quick hands, cheap rates."
   },
   {
     "name": "Sprocket",
     "profile": "elf-sprocket",
-    "droidModelId": "anthropic/claude-opus-5.5",
+    "droidModelId": "claude-opus-5-5",
     "tagline": "Steady work, fair price."
   },
   {
     "name": "Holly",
     "profile": "elf-holly",
-    "droidModelId": "anthropic/claude-fable-5.2",
+    "droidModelId": "claude-fable-5.1",
     "tagline": "Expensive. Rarely wrong."
   }
 ]

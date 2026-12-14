@@ -11,7 +11,9 @@ case "$ROLE" in
 esac
 
 missing=""
-for name in AI_GATEWAY_API_KEY FACTORY_API_KEY GH_TOKEN VERCEL_TOKEN; do
+# The droids use Factory's own models (billed to the Factory account behind FACTORY_API_KEY).
+# AI_GATEWAY_API_KEY is optional: it is only needed for the gateway models in factory-settings.json.
+for name in FACTORY_API_KEY GH_TOKEN VERCEL_TOKEN; do
   eval "value=\${$name:-}"
   [ -n "$value" ] || missing="$missing $name"
 done
@@ -45,7 +47,7 @@ export HEAD_ELF_REPO_ROOT="$REPO"
 export HEAD_ELF_WORKTREE_ROOT=/work/night-workshop-wt
 export HEAD_ELF_DROID_PATH=/usr/local/bin/droid
 export HEAD_ELF_BOARD_SCOPE="${HEAD_ELF_BOARD_SCOPE:-mohnishs-projects-98a26d2d}"
-export KRAMPUS_MODEL="${KRAMPUS_MODEL:-anthropic/claude-opus-5.5}"
+export KRAMPUS_MODEL="${KRAMPUS_MODEL:-claude-opus-5-5}"
 
 echo "[start] $ROLE: starting the loop"
 cd "$REPO/$ROLE"

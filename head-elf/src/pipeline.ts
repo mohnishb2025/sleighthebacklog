@@ -7,6 +7,7 @@ import type { Elf } from './elves.ts';
 import type { ExecFn } from './exec.ts';
 import { Git, branchForTask, shortId } from './git.ts';
 import { GitHub } from './github.ts';
+import { findVercelDeployment } from './vercel.ts';
 import { log, logError, redact, tail } from './log.ts';
 import { buildElfPrompt } from './prompt.ts';
 import { formatReply, parseWish, replyLabels, type ReplyKind, type Wish } from './toy.ts';
@@ -477,6 +478,14 @@ async function findPreview(ctx: Ctx): Promise<void> {
     onPoll: (n) => {
       if (n === 1 || n % 6 === 0) log(ctx.scope, `waiting for the Vercel preview (poll ${n})`);
     },
+    fallback: () =>
+      findVercelDeployment(ctx.deps.exec, {
+        project: config.vercelProject,
+        sha: ctx.sha as string,
+        team: config.vercelTeam,
+        timeoutMs: config.timeouts.ghMs,
+        signal: ctx.controller.signal,
+      }),
   });
   if (ctx.previewUrl) log(ctx.scope, `preview ${ctx.previewUrl}`);
   else log(ctx.scope, `no preview deployment found for ${ctx.sha.slice(0, 12)} within ${Math.round(config.timeouts.previewMaxWaitMs / 60_000)} minutes`);

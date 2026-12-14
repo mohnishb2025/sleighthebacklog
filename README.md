@@ -39,7 +39,7 @@ flowchart LR
   subgraph vercel[Vercel]
     workshop["Workshop dashboard<br/>apps/workshop · Next.js"]
     board[("Vercel Board<br/>channel workshop/nice-list")]
-    gateway["AI Gateway<br/>Claude models for the droids"]
+    gateway["Models: Factory, or AI Gateway<br/>Claude models for the droids"]
     preview["Preview deployment<br/>one per toy branch"]
     prod["Production<br/>sleigh-run-chi.vercel.app"]
   end
@@ -77,7 +77,7 @@ flowchart LR
 | Elves | `head-elf/elves.json` | Three Factory droid profiles with different models and prices. They quote for work and build in a git worktree. |
 | Krampus | `krampus` | Playtester CLI. Watches for ready playtest tasks, has a droid write a Playwright playtest from the wish, plays the preview, posts the verdict, then merges or sends the toy back. |
 | Vercel Board | channel `workshop/nice-list` | Tasks, claims, dependencies, threaded replies and attachments. Every handoff between agents happens here. |
-| AI Gateway | `~/.factory/settings.json` | The droids' custom models (`anthropic/claude-sonnet-5.5`, `anthropic/claude-opus-5.5`, `anthropic/claude-fable-5.2`) go through Vercel AI Gateway. |
+| Models | `head-elf/elves.json`, `KRAMPUS_MODEL` | Factory's own Claude models by default. Vercel AI Gateway models (`anthropic/...`, set up in `~/.factory/settings.json`) also work. |
 
 ---
 
@@ -162,11 +162,13 @@ flowchart TD
 - **Award:** highest `confidence × reputation ÷ gold`.
 - **Baseline mode:** `MARKET=off` skips quotes and gives every toy to Holly.
 
-| Elf | Profile | Model (via AI Gateway) | Pitch |
+| Elf | Profile | Model (Factory) | Pitch |
 | --- | --- | --- | --- |
-| Tinsel | `elf-tinsel` | `anthropic/claude-sonnet-5.5` | Quick hands, cheap rates. |
-| Sprocket | `elf-sprocket` | `anthropic/claude-opus-5.5` | Steady work, fair price. |
-| Holly | `elf-holly` | `anthropic/claude-fable-5.2` | Expensive. Rarely wrong. |
+| Tinsel | `elf-tinsel` | `claude-sonnet-5` | Quick hands, cheap rates. |
+| Sprocket | `elf-sprocket` | `claude-opus-5-5` | Steady work, fair price. |
+| Holly | `elf-holly` | `claude-fable-5.1` | Expensive. Rarely wrong. |
+
+The models are set in `head-elf/elves.json`. To run the elves on Vercel AI Gateway instead, use the gateway IDs (`anthropic/claude-sonnet-5.5`, `anthropic/claude-opus-5.5`, `anthropic/claude-fable-5.2`).
 
 ### The build pipeline
 
@@ -294,7 +296,7 @@ head-elf/            orchestrator CLI: market, pipeline, Board/GitHub/git wrappe
 krampus/             playtester CLI: author (droid), runner (Playwright), verdicts, GIFs
 .factory/droids/     krampus.md: the Krampus droid's standing rules
 cloud/               Vercel Daemons setup: vercel.json, container image, start script
-scripts/gateway.ps1  Windows launcher: loads AI_GATEWAY_API_KEY and runs a loop
+scripts/gateway.ps1  Windows launcher: sets KRAMPUS_MODEL (and the optional gateway key) and runs a loop
 docs/                spec notes, Board spike results, phase prompts, submission
 AGENTS.md            rules every droid follows in this repo
 SPEC.md              the full product spec
@@ -326,15 +328,12 @@ pnpm install
 # Chromium for Krampus
 pnpm --filter krampus exec playwright install chromium
 
-# Point droid's custom models at Vercel AI Gateway. This writes customModels into
-# ~/.factory/settings.json that read the key from ${AI_GATEWAY_API_KEY}.
-vercel setup gateway --agent droid
+# Log droid in to your Factory account. The elves and Krampus use Factory's own models,
+# billed to that account (its standard usage, then any extra usage you have loaded).
+droid
 ```
 
-Then make the gateway key available as `AI_GATEWAY_API_KEY`:
-
-- On Windows, store it as a user environment variable; `scripts/gateway.ps1` reads it from there.
-- Elsewhere, export it in your shell.
+**Optional: Vercel AI Gateway models instead.** Run `vercel setup gateway --agent droid`. It writes custom models (`anthropic/...`) into `~/.factory/settings.json`, and they read the key from `${AI_GATEWAY_API_KEY}`. Put those IDs in `head-elf/elves.json` and `KRAMPUS_MODEL`, and make the key available: as a Windows user environment variable (`scripts/gateway.ps1` loads it), or exported in your shell.
 
 If the preview deployments are behind Vercel Deployment Protection, create a **Protection Bypass for Automation** secret on the `sleigh-run` project and put it in `krampus/.env` (git-ignored):
 
@@ -381,7 +380,7 @@ Open http://localhost:3000. `apps/workshop` must be linked to a Vercel project i
 
 Use two terminals, one per loop.
 
-**Windows (PowerShell).** `scripts/gateway.ps1` loads `AI_GATEWAY_API_KEY` from your user environment, sets `KRAMPUS_MODEL`, and runs the pnpm script:
+**Windows (PowerShell).** `scripts/gateway.ps1` sets `KRAMPUS_MODEL` (and loads `AI_GATEWAY_API_KEY` if you use the gateway models), then runs the pnpm script:
 
 ```powershell
 & .\scripts\gateway.ps1 head-elf run
@@ -394,8 +393,7 @@ Use two terminals, one per loop.
 **macOS or Linux:**
 
 ```bash
-export AI_GATEWAY_API_KEY=...            # your gateway key
-export KRAMPUS_MODEL=anthropic/claude-opus-5.5
+export KRAMPUS_MODEL=claude-opus-5-5     # Factory model; droid must be logged in
 pnpm head-elf run                        # terminal 1
 pnpm krampus run                         # terminal 2
 ```
@@ -475,11 +473,11 @@ Krampus only:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `KRAMPUS_MODEL` | `claude-opus-5-5` | Model that writes playtests. With AI Gateway use `anthropic/claude-opus-5.5`. |
+| `KRAMPUS_MODEL` | `claude-opus-5-5` | Model that writes playtests (Factory). With AI Gateway use `anthropic/claude-opus-5.5`. |
 | `KRAMPUS_REASONING` | `medium` | Reasoning effort for that droid |
 | `VERCEL_AUTOMATION_BYPASS_SECRET` | from `krampus/.env` | Sent as `x-vercel-protection-bypass` to protected previews |
 
-Shared: `AI_GATEWAY_API_KEY` (droid custom models), and the logins of the `vercel`, `gh` and `droid` CLIs.
+Shared: the logins of the `vercel`, `gh` and `droid` CLIs, and `AI_GATEWAY_API_KEY` only if you use the gateway models.
 
 ---
 
@@ -507,8 +505,8 @@ Production environment variables the daemons need:
 
 | Variable | Notes |
 | --- | --- |
-| `AI_GATEWAY_API_KEY` | droid models |
-| `FACTORY_API_KEY` | droid headless auth |
+| `FACTORY_API_KEY` | droid headless auth; Factory models are billed to this account |
+| `AI_GATEWAY_API_KEY` | Optional; only for the gateway models |
 | `GH_TOKEN` | Fine-grained token for this repo only: Contents read/write, Pull requests read/write, Issues read/write (PR labels), Deployments read |
 | `VERCEL_TOKEN` | Scoped to the team; used by `vercel board` |
 | `VERCEL_AUTOMATION_BYPASS_SECRET` | Krampus only |
@@ -537,7 +535,7 @@ Don't run the laptop loops and the daemons at the same time. Claims are atomic, 
 | Every game preview shows **Canceled** | A `vercel.json` at the repo root applies to all projects. Keep project config in each project's own folder (the daemons' is in `cloud/`). |
 | Krampus BLOCKED: "the build thread has no preview URL" | Head Elf found no preview for the commit within 8 minutes, so the build finished without one. Krampus fails that playtest; fix the preview and resume the toy with `pnpm head-elf wish --resume-from <buildTaskId> ...`. |
 | `HTTP 403: Resource not accessible by personal access token` in the cloud | `GH_TOKEN` is missing a permission. It needs Contents, Pull requests and Issues read/write, plus Deployments read. |
-| Droid returns 402 | Factory usage limit. Use the AI Gateway models (`scripts/gateway.ps1`, or `AI_GATEWAY_API_KEY` + `vercel setup gateway --agent droid`). |
+| Droid returns 402 | Factory usage limit reached. Load extra usage in Factory, or switch to the AI Gateway models (see "Optional: Vercel AI Gateway models"). |
 
 ---
 
