@@ -199,7 +199,7 @@ function drawPresent(ctx: CanvasRenderingContext2D, present: Present, tick: numb
 }
 
 function drawSled(ctx: CanvasRenderingContext2D, state: GameState): void {
-  const s = state.fx.sled;
+  const s = state.sled;
   if (!s.active) return;
   const w = SLED_WIDTH / 2;
 

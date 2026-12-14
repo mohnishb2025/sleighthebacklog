@@ -1,88 +1,100 @@
 import { describe, expect, it } from 'vitest';
-import {
-  SLED_FIRST_DELAY_MS,
-  SLED_INTERVAL_MS,
-  SLED_MAX_Y,
-  SLED_MIN_Y,
-  SLED_SPEED,
-  WIDTH,
-} from '../game/constants';
-import { STEP_SECONDS } from '../game/loop';
-import { createInitialState } from '../game/state';
 import { NO_INPUT, pressing } from '../game/actions';
+import { SLED_INTERVAL_MS, SLED_MAX_Y, SLED_MIN_Y, SLED_SPEED, SLED_WIDTH, WIDTH } from '../game/constants';
+import { STEP_SECONDS } from '../game/loop';
+import { createInitialState, type GameState } from '../game/state';
 import { sled } from '../game/systems/sled';
-import type { GameState } from '../game/state';
-import { playing, stepN } from './helpers';
+import { playing, step, stepN } from './helpers';
 
-/** Runs only the sled system, so the run cannot end early. */
-const step = (s: GameState): GameState => sled(s, NO_INPUT, STEP_SECONDS);
-const stepSled = (s: GameState, n: number): GameState => {
-  for (let i = 0; i < n; i++) s = step(s);
+const stepSled = (s: GameState, n = 1): GameState => {
+  for (let i = 0; i < n; i++) s = sled(s, NO_INPUT, STEP_SECONDS);
   return s;
 };
 
-const stepsFor = (ms: number) => Math.ceil(ms / (STEP_SECONDS * 1000)) + 1;
+/** Plays through update() and flaps whenever allowed, so the run lasts. */
+function flyN(s: GameState, n: number, onStep?: (prev: GameState, next: GameState) => void): GameState {
+  for (let i = 0; i < n; i++) {
+    const keepUp = s.player.cooldownMs === 0 && s.player.y > 200;
+    const next = step({ ...s, roofs: [] }, keepUp ? pressing('flap') : NO_INPUT);
+    onStep?.(s, next);
+    s = next;
+  }
+  return s;
+}
 
 describe('sled', () => {
-  it('starts hidden and does not appear on the title screen', () => {
-    const title = createInitialState(1);
-    expect(title.fx.sled.active).toBe(false);
-    expect(stepN(title, 600).fx.sled.active).toBe(false);
+  it('is on screen at the right edge from the title screen, and frozen there', () => {
+    const title = createInitialState(42);
+    expect(title.sled.active).toBe(true);
+    expect(title.sled.count).toBe(1);
+    expect(title.sled.x).toBe(WIDTH);
+    expect(title.sled.vx).toBe(-SLED_SPEED);
+    expect(title.sled.y).toBeGreaterThanOrEqual(SLED_MIN_Y);
+    expect(title.sled.y).toBeLessThanOrEqual(SLED_MAX_Y);
+    expect(stepN(title, 120).sled).toEqual(title.sled);
   });
 
-  it('appears at the right edge after the first delay', () => {
-    const early = stepSled(playing(1), 60);
-    expect(early.fx.sled.active).toBe(false);
-    const s = stepSled(playing(1), stepsFor(SLED_FIRST_DELAY_MS));
-    expect(s.fx.sled.active).toBe(true);
-    expect(s.fx.sled.count).toBe(1);
-    expect(s.fx.sled.x).toBeGreaterThan(WIDTH - 40);
-    expect(s.fx.sled.y).toBeGreaterThanOrEqual(SLED_MIN_Y);
-    expect(s.fx.sled.y).toBeLessThanOrEqual(SLED_MAX_Y);
+  it('moves smoothly through update(): same distance every step, same height, never backwards', () => {
+    const start = step(createInitialState(42), pressing('flap'));
+    expect(start.status).toBe('playing');
+    const y = start.sled.y;
+    const perStep = SLED_SPEED * STEP_SECONDS;
+    let checked = 0;
+    const end = flyN(start, 120, (prev, next) => {
+      expect(next.status).toBe('playing');
+      expect(next.sled.active).toBe(true);
+      expect(prev.sled.x - next.sled.x).toBeCloseTo(perStep, 9);
+      expect(next.sled.y).toBe(y);
+      expect(next.sled.vx).toBe(-SLED_SPEED);
+      checked++;
+    });
+    expect(checked).toBe(120);
+    expect(start.sled.x - end.sled.x).toBeCloseTo(120 * perStep, 6);
   });
 
-  it('moves smoothly: the same distance every step, never backwards, no height change', () => {
-    let s = stepSled(playing(1), stepsFor(SLED_FIRST_DELAY_MS));
-    expect(s.fx.sled.active).toBe(true);
-    const y = s.fx.sled.y;
-    const expected = (SLED_SPEED * STEP_SECONDS);
+  it('zooms past faster than the world scrolls and crosses the whole screen', () => {
+    const s = playing(1);
+    expect(SLED_SPEED).toBeGreaterThan(s.speed * 1.5);
+    let cur = s;
     let steps = 0;
-    while (s.fx.sled.active && steps < 600) {
-      const prev = s.fx.sled.x;
-      s = step(s);
-      if (!s.fx.sled.active) break;
-      expect(prev - s.fx.sled.x).toBeCloseTo(expected, 6);
-      expect(s.fx.sled.y).toBe(y);
+    while (cur.sled.active) {
+      cur = stepSled(cur);
       steps++;
     }
-    expect(steps).toBeGreaterThan(30);
-    expect(steps).toBeLessThan(120); // zips across in about a second
-    expect(s.fx.sled.active).toBe(false);
+    expect(cur.sled.x).toBeLessThan(-SLED_WIDTH / 2);
+    expect(steps).toBeGreaterThan(120);
+    expect(steps).toBeLessThan(200);
   });
 
-  it('comes back after the interval, and is deterministic for a seed', () => {
+  it('sends the next sled after the interval, deterministically for a seed', () => {
     const run = () => {
-      let s = stepSled(playing(7), stepsFor(SLED_FIRST_DELAY_MS));
-      while (s.fx.sled.active) s = step(s);
-      return stepSled(s, stepsFor(SLED_INTERVAL_MS));
+      let s = playing(7);
+      while (s.sled.active) s = stepSled(s);
+      expect(s.sled.cooldownMs).toBe(SLED_INTERVAL_MS);
+      s = stepSled(s, Math.round(SLED_INTERVAL_MS / (STEP_SECONDS * 1000)));
+      return s;
     };
     const a = run();
-    expect(a.fx.sled.count).toBe(2);
-    expect(a.fx.sled.active).toBe(true);
+    expect(a.sled.active).toBe(true);
+    expect(a.sled.count).toBe(2);
+    expect(a.sled.x).toBe(WIDTH);
     expect(run()).toEqual(a);
   });
 
-  it('runs inside update() during play without changing the world generator', () => {
-    let s = playing(3, { roofs: [] });
-    const rngState = s.rngState;
-    for (let i = 0; i < stepsFor(SLED_FIRST_DELAY_MS) + 5; i++) {
-      // Keep the sleigh in the air so the run does not end.
-      s = stepN(i % 12 === 0 ? { ...s, player: { ...s.player, cooldownMs: 0 } } : s, 1, i % 12 === 0 ? pressing('flap') : NO_INPUT);
-    }
-    expect(s.status).toBe('playing');
-    expect(s.fx.sled.active).toBe(true);
-    expect(s.fx.sled.count).toBe(1);
-    expect(s.rngState).not.toBe(rngState); // spawn still owns rngState
+  it('does not move while game-paused or after game over, and never touches rngState', () => {
+    const s = playing(3);
     expect(sled(s, NO_INPUT, STEP_SECONDS).rngState).toBe(s.rngState);
+    const paused = step(s, pressing('pause'));
+    expect(paused.paused).toBe(true);
+    expect(stepN(paused, 30).sled).toEqual(paused.sled);
+    const over = { ...s, status: 'gameover' as const };
+    expect(stepN(over, 30).sled).toEqual(over.sled);
+  });
+
+  it('restart brings the first sled back to the right edge', () => {
+    const moved = flyN(step(createInitialState(5), pressing('flap')), 60);
+    expect(moved.sled.x).toBeLessThan(WIDTH);
+    const restarted = step(moved, pressing('restart'));
+    expect(restarted.sled).toEqual(createInitialState(5).sled);
   });
 });

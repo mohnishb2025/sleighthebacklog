@@ -23,11 +23,11 @@ export const MAX_SPEED = 460;
 /** Presents are squares of this size, centred on present.x / present.y. */
 export const PRESENT_SIZE = 24;
 
-/** The sled that zooms past in the background. */
-export const SLED_SPEED = 900;
+/** The sled that zooms past in the background, px/s; about twice the starting world speed. */
+export const SLED_SPEED = 420;
 export const SLED_WIDTH = 72;
-export const SLED_FIRST_DELAY_MS = 2500;
-export const SLED_INTERVAL_MS = 6000;
+/** Gap between one sled leaving the screen and the next one entering. */
+export const SLED_INTERVAL_MS = 1500;
 export const SLED_MIN_Y = 70;
 export const SLED_MAX_Y = 190;
 
