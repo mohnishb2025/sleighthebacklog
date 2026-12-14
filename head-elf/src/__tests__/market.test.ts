@@ -10,6 +10,7 @@ import {
   bidHeadline,
   builderOf,
   decideAward,
+  isBlockedVerdict,
   isPassVerdict,
   parseBid,
   quoteArgs,
@@ -37,9 +38,9 @@ function quote(elf: Elf, bid: Bid | null): Quote {
 describe('elves.json', () => {
   it('has the three market elves', () => {
     expect(elves.map((e) => [e.name, e.profile, e.droidModelId])).toEqual([
-      ['Tinsel', 'elf-tinsel', 'claude-haiku-4-5-20251001'],
-      ['Sprocket', 'elf-sprocket', 'claude-sonnet-5'],
-      ['Holly', 'elf-holly', 'claude-opus-5-5'],
+      ['Tinsel', 'elf-tinsel', 'claude-sonnet-5'],
+      ['Sprocket', 'elf-sprocket', 'claude-opus-5-5'],
+      ['Holly', 'elf-holly', 'claude-fable-5.1'],
     ]);
     expect(elves.map((e) => e.tagline)).toEqual(['Quick hands, cheap rates.', 'Steady work, fair price.', 'Expensive. Rarely wrong.']);
     expect(baselineElf(elves).name).toBe('Holly');
@@ -132,6 +133,15 @@ describe('reputation', () => {
     expect(repFor(book, 'elf-tinsel', 'gameplay')).toBeCloseTo(3 / 5);
     expect(repFor(book, 'elf-tinsel', 'ui')).toBe(0.5);
     expect(builderOf(threads[3] as BoardThread, elves)).toBeNull();
+  });
+
+  it('leaves BLOCKED verdicts out of reputation', () => {
+    const verdict = (id: string, v: string) => msg(id, { labels: { kind: 'verdict' }, text: formatReply(`Krampus: ${v}`, { verdict: v }), by: { actor: null, profile: 'krampus' } });
+    const progress = msg('p', { labels: { kind: 'progress' }, by: { actor: null, profile: 'elf-holly' } });
+    const thread: BoardThread = { message: msg('b', { labels: { kind: 'build', skill: 'fx' } }), replies: [progress, verdict('x1', 'BLOCKED'), verdict('x2', 'BLOCKED'), verdict('x3', 'PASS')] };
+    expect(tallyReputation([thread], elves).get('elf-holly')?.get('fx')).toEqual({ verified: 1, attempts: 1 });
+    expect(isBlockedVerdict(msg('h', { text: 'Krampus: BLOCKED - the build thread has no preview URL' }))).toBe(true);
+    expect(isBlockedVerdict(verdict('x4', 'BROKEN'))).toBe(false);
   });
 
   it('reads PASS from the payload or the headline', () => {

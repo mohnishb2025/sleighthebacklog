@@ -23,6 +23,8 @@ export interface Quote {
   bid: Bid | null;
   error?: string;
   durationMs: number;
+  /** Factory credits the quote itself cost. */
+  credits?: number | null;
 }
 
 export type MarketMode = 'on' | 'off';
@@ -147,7 +149,7 @@ export async function requestQuote(deps: QuoteDeps, elf: Elf, prompt: string, op
     if (parsed.isError) return fail(`droid error: ${oneLine(parsed.result, 200)}`);
     const bid = parseBid(parsed.result);
     if (!bid) return fail(`invalid bid: ${oneLine(parsed.result, 200)}`);
-    return { elf, bid, durationMs: Date.now() - started };
+    return { elf, bid, durationMs: Date.now() - started, credits: parsed.credits };
   } catch (err) {
     return fail(errorMessage(err));
   } finally {
@@ -170,6 +172,12 @@ export function reputation(tally?: RepTally): number {
 export function repFor(book: RepBook | null, profile: string, skill: string): number {
   if (!book) return DEFAULT_REP;
   return reputation(book.get(profile)?.get(skill));
+}
+
+export function isBlockedVerdict(msg: BoardMessage): boolean {
+  const { headline, payload } = parseReply(msg.text);
+  if (isRecord(payload) && typeof payload.verdict === 'string') return payload.verdict.toUpperCase() === 'BLOCKED';
+  return /^Krampus:\s*BLOCKED\b/i.test(headline);
 }
 
 export function isPassVerdict(msg: BoardMessage): boolean {
@@ -212,7 +220,8 @@ export function tallyReputation(threads: BoardThread[], elves: Elf[]): RepBook {
     const bySkill = book.get(profile) ?? new Map<string, RepTally>();
     const tally = bySkill.get(skill) ?? { verified: 0, attempts: 0 };
     for (const r of thread.replies) {
-      if (r.labels.kind !== 'verdict' || seen.has(r.id)) continue;
+      // BLOCKED means Krampus could not play the build at all; it says nothing about the elf's work.
+      if (r.labels.kind !== 'verdict' || seen.has(r.id) || isBlockedVerdict(r)) continue;
       seen.add(r.id);
       tally.attempts++;
       if (isPassVerdict(r)) tally.verified++;
@@ -378,7 +387,9 @@ export async function runAuction(
         logError('[market]', `could not post the ${kind} reply as ${as} (continuing): ${errorMessage(err)}`);
       }
     };
-    await Promise.all(quotes.filter((q) => q.bid).map((q) => post(q.elf.profile, 'bid', bidHeadline(q.elf, q.bid as Bid), q.bid)));
+    await Promise.all(
+      quotes.filter((q) => q.bid).map((q) => post(q.elf.profile, 'bid', bidHeadline(q.elf, q.bid as Bid), { ...(q.bid as Bid), factoryCredits: q.credits ?? null })),
+    );
     await post('head-elf', 'award', awardHeadline(award), awardPayload(award));
   }
   return { award, quotes, repFallback: opts.market === 'on' && book === null };

@@ -7,6 +7,8 @@ import type { Elf } from './elves.ts';
 import type { ExecFn } from './exec.ts';
 import { Git, branchForTask, shortId } from './git.ts';
 import { GitHub } from './github.ts';
+import { findVercelDeployment } from './vercel.ts';
+import { issueDescription, type Linear, type Step } from './linear.ts';
 import { log, logError, redact, tail } from './log.ts';
 import { buildElfPrompt } from './prompt.ts';
 import { formatReply, parseWish, replyLabels, type ReplyKind, type Wish } from './toy.ts';
@@ -17,6 +19,8 @@ export interface PipelineDeps {
   board: Board;
   exec: ExecFn;
   elf: Elf;
+  /** Optional one-way mirror of each toy into Linear. */
+  linear?: Linear | null;
 }
 
 export interface PipelineOptions {
@@ -66,6 +70,8 @@ export interface PreviewPayload {
   modelId: string;
   durationMs: number;
   droidUsage: unknown;
+  /** Factory credits the build's droid run used (null when resumed without a run, or not reported). */
+  factoryCredits: number | null;
   bid: { elf: string; gold: number; confidence: number } | null;
   market: 'on' | 'off';
 }
@@ -98,6 +104,8 @@ interface Ctx {
   wish?: Wish;
   scratch?: string;
   startSha?: string;
+  /** Files left in conflict after merging the latest base branch into this toy branch. */
+  conflicts?: string[];
   droid?: DroidResult;
   resumed?: boolean;
   summary?: string;
@@ -245,6 +253,26 @@ async function prepareWorktree(ctx: Ctx): Promise<void> {
   });
   ctx.scratch = await ctx.git.scratchDir(ctx.worktree);
   log(ctx.scope, `worktree ${how}: ${ctx.worktree} on ${ctx.branch}`);
+  // Other toys may have shipped since this branch started. Bring their changes in now so the PR can merge cleanly.
+  const base = `${config.remote}/${config.baseBranch}`;
+  const { conflicts } = await ctx.git.mergeLatest(ctx.worktree, base);
+  ctx.conflicts = conflicts;
+  log(ctx.scope, conflicts.length > 0 ? `merged ${base}: conflicts in ${conflicts.join(', ')} for the elf to resolve` : `merged ${base}: clean`);
+}
+
+/** Extra instructions for the elf when merging the latest base branch left conflicts. */
+export function conflictInstructions(files: string[], baseBranch: string): string {
+  return [
+    '',
+    '## First: resolve merge conflicts',
+    '',
+    `Other toys shipped to ${baseBranch} while this one was being built. Head Elf merged ${baseBranch} into this branch and git left conflicts in:`,
+    '',
+    ...files.map((f) => `- ${f}`),
+    '',
+    'Before anything else, resolve every conflict so that both this toy and the features already on main keep working. Remove every conflict marker (<<<<<<<, =======, >>>>>>>). Do not run git commands; Head Elf commits the merge.',
+    '',
+  ].join('\n');
 }
 
 async function pnpm(ctx: Ctx, args: string[], timeoutMs: number): Promise<CheckResult> {
@@ -279,11 +307,12 @@ async function runElf(ctx: Ctx): Promise<void> {
       branch: ctx.branch,
       attempt: ctx.attempt,
       findings: ctx.opts.findings,
-    }),
+    }) + (ctx.conflicts && ctx.conflicts.length > 0 ? conflictInstructions(ctx.conflicts, config.baseBranch) : ''),
     'utf8',
   );
   ctx.startSha = await ctx.git.headSha(ctx.worktree);
-  if (ctx.task?.labels.resume === '1' && (await hasEarlierWork(ctx))) {
+  const hasConflicts = (ctx.conflicts?.length ?? 0) > 0;
+  if (!hasConflicts && ctx.task?.labels.resume === '1' && (await hasEarlierWork(ctx))) {
     ctx.resumed = true;
     ctx.summary = `Resumed ${elf.name}'s earlier build on ${ctx.branch} (no new droid run)`;
     log(ctx.scope, ctx.summary);
@@ -329,6 +358,10 @@ async function hasWork(ctx: Ctx): Promise<boolean> {
 // Step 9
 async function commitAndPush(ctx: Ctx): Promise<void> {
   const { config, elf } = ctx.deps;
+  if (ctx.conflicts && ctx.conflicts.length > 0) {
+    const left = await ctx.git.filesWithConflictMarkers(ctx.worktree, ctx.conflicts);
+    if (left.length > 0) throw new Error(`${elf.name} left merge conflict markers in ${left.join(', ')}`);
+  }
   if (await ctx.git.isDirty(ctx.worktree)) {
     await ctx.git.commitAll(ctx.worktree, `Toy: ${ctx.wish?.title} (${elf.name})`);
   } else {
@@ -450,6 +483,14 @@ async function findPreview(ctx: Ctx): Promise<void> {
     onPoll: (n) => {
       if (n === 1 || n % 6 === 0) log(ctx.scope, `waiting for the Vercel preview (poll ${n})`);
     },
+    fallback: () =>
+      findVercelDeployment(ctx.deps.exec, {
+        project: config.vercelProject,
+        sha: ctx.sha as string,
+        team: config.vercelTeam,
+        timeoutMs: config.timeouts.ghMs,
+        signal: ctx.controller.signal,
+      }),
   });
   if (ctx.previewUrl) log(ctx.scope, `preview ${ctx.previewUrl}`);
   else log(ctx.scope, `no preview deployment found for ${ctx.sha.slice(0, 12)} within ${Math.round(config.timeouts.previewMaxWaitMs / 60_000)} minutes`);
@@ -480,6 +521,7 @@ async function announcePreview(ctx: Ctx): Promise<PreviewPayload> {
     modelId: elf.droidModelId,
     durationMs: Date.now() - ctx.startedAt,
     droidUsage: ctx.droid?.usage ?? null,
+    factoryCredits: ctx.droid?.credits ?? null,
     bid: ctx.opts.bid ? { elf: ctx.opts.bid.elf, gold: ctx.opts.bid.gold, confidence: ctx.opts.bid.confidence } : null,
     market: ctx.opts.market ?? ctx.deps.config.market,
   };
@@ -488,6 +530,16 @@ async function announcePreview(ctx: Ctx): Promise<PreviewPayload> {
     : `${elf.name}'s build is pushed (${ctx.prUrl}), but no preview URL appeared`;
   await sayBestEffort(ctx, 'preview', headline, payload);
   return payload;
+}
+
+/** Mirrors this toy into Linear (if configured): ensure its issue, then optionally move it and comment. Never throws. */
+async function mirror(ctx: Ctx, step: Step | undefined, comment: string): Promise<void> {
+  const linear = ctx.deps.linear;
+  if (!linear || !ctx.wish) return;
+  await linear.update(
+    { toyId: ctx.toyId, title: ctx.wish.title, description: issueDescription(ctx.wish, linear.toyUrl(ctx.toyId)) },
+    { step, comment, log: (m) => logError(ctx.scope, m) },
+  );
 }
 
 async function handleError(ctx: Ctx, err: unknown): Promise<PipelineOutcome> {
@@ -522,6 +574,7 @@ async function handleError(ctx: Ctx, err: unknown): Promise<PipelineOutcome> {
     } else {
       await board.fail(ctx.taskId, oneLine(`Build failed during ${ctx.stage}: ${message}`, 300), { as: elf.profile });
       log(ctx.scope, 'build task failed');
+      await mirror(ctx, undefined, `Build failed during ${ctx.stage}: ${message}`);
     }
   } catch (boardErr) {
     logError(ctx.scope, `could not ${release ? 'release' : 'fail'} the task: ${errorMessage(boardErr)}`);
@@ -579,6 +632,14 @@ export async function runBuildPipeline(deps: PipelineDeps, buildTaskId: string, 
         attempt: ctx.attempt,
       }),
     );
+    const bid = ctx.opts.bid;
+    await mirror(
+      ctx,
+      'progress',
+      `**${deps.elf.name}** picked this up (attempt ${ctx.attempt}, ${deps.elf.droidModelId})` +
+        (bid ? ` for **${bid.gold} gold** at ${Math.round(bid.confidence * 100)}% confidence.` : '.') +
+        (bid?.plan ? `\n\nPlan: ${bid.plan}` : ''),
+    );
     await step(ctx, '3 worktree', () => prepareWorktree(ctx));
     await step(ctx, '4 pnpm install', () => installDeps(ctx));
     await step(ctx, '5 droid exec', () => runElf(ctx));
@@ -598,6 +659,7 @@ export async function runBuildPipeline(deps: PipelineDeps, buildTaskId: string, 
       await deps.board.fail(ctx.taskId, reason, { as: deps.elf.profile });
       ctx.claimHeld = false;
       log(ctx.scope, `build task failed: ${reason}`);
+      await mirror(ctx, undefined, `Build failed: ${reason}.`);
       return { status: 'failed', buildTaskId, error: reason };
     }
 
@@ -619,6 +681,14 @@ export async function runBuildPipeline(deps: PipelineDeps, buildTaskId: string, 
       }
       ctx.claimHeld = false;
     });
+    await mirror(
+      ctx,
+      'review',
+      `**${deps.elf.name}'s build is up.** Krampus is playtesting it.\n\n` +
+        [ctx.prUrl ? `- Pull request: ${ctx.prUrl}` : null, ctx.previewUrl ? `- Preview: ${ctx.previewUrl}` : '- No preview was found.']
+          .filter(Boolean)
+          .join('\n'),
+    );
     log(ctx.scope, `toy done in ${Math.round((Date.now() - ctx.startedAt) / 1000)}s`);
     return { status: 'completed', buildTaskId, prUrl: ctx.prUrl, previewUrl: ctx.previewUrl ?? null };
   } catch (err) {

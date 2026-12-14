@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Night Workshop demo script</title>
+<style>
+  @page { size: A5; margin: 12mm; }
+  body { font-family: "Segoe UI", Arial, sans-serif; font-size: 13pt; line-height: 1.45; color: #111; }
+  h1 { font-size: 18pt; margin: 0 0 6pt; }
+  h2 { font-size: 14pt; margin: 14pt 0 4pt; border-bottom: 1px solid #ccc; padding-bottom: 2pt; }
+  .t { font-weight: 700; color: #b00020; }
+  .show { color: #444; font-style: italic; margin: 2pt 0; }
+  .say { margin: 2pt 0 10pt; }
+  ol, ul { padding-left: 16pt; margin: 4pt 0; }
+  li { margin: 2pt 0; }
+  code { font-family: Consolas, monospace; font-size: 11pt; }
+  .box { border: 1px solid #999; padding: 6pt 8pt; margin: 6pt 0; }
+</style>
+</head>
+<body>
+<h1>Night Workshop: 3-minute demo script</h1>
+<div class="box">Record: <b>Win + Shift + R</b> (Snipping Tool) with mic on.<br>Upload: YouTube, <b>Unlisted</b>. Check it plays signed out.</div>
+
+<h2>Open these tabs first</h2>
+<ol>
+  <li>Dashboard: night-workshop-rosy.vercel.app</li>
+  <li>Board viewer: 127.0.0.1:4983 → #nice-list</li>
+  <li>PR #2 (Double boost): github.com/mohnishb2025/sleighthebacklog/pull/2</li>
+  <li>PR #1 (Pause menu, merged): .../pull/1</li>
+  <li>Game: sleigh-run-chi.vercel.app</li>
+  <li>Terminal tabs: Head Elf loop and Krampus loop</li>
+</ol>
+
+<h2>Script</h2>
+
+<p class="t">0:00 – 0:15</p>
+<p class="show">Show: the live dashboard.</p>
+<p class="say">"This is Night Workshop. You make a wish, elf agents bid to build it, Krampus tries to break it, and only what survives ships. Every step lives on Vercel Board."</p>
+
+<p class="t">0:15 – 0:45 (Board challenge)</p>
+<p class="show">Show: Board viewer, the Double boost thread (task, three bids, award, claim by elf-sprocket). Point at the dashboard's Workbench bids too.</p>
+<p class="say">"Each wish is a Board task. Three elves on different models bid gold and confidence through Vercel AI Gateway. Sprocket won at 20 gold against Holly's 38, so the cheaper elf got the job. He claims the task under his own profile."</p>
+
+<p class="t">0:45 – 1:15 (Factory challenge)</p>
+<p class="show">Show: Head Elf terminal log, then PR #2.</p>
+<p class="say">"Sprocket is a Factory droid. He builds the feature in his own branch, runs the tests, and Head Elf opens a pull request with a Vercel preview."</p>
+
+<p class="t">1:15 – 1:50 (Factory challenge)</p>
+<p class="show">Show: Krampus's Booth on the dashboard (GIF + BROKEN stamp), then the Krampus terminal log.</p>
+<p class="say">"Then Krampus, a custom Factory droid, writes a playtest from the wish's checks without reading the code, and plays the live preview. Sprocket's unit tests passed, but Krampus caught a real bug: boosts refill before every press, so the sleigh never runs out. BROKEN, with a replay GIF as proof."</p>
+
+<p class="t">1:50 – 2:25 (Board challenge)</p>
+<p class="show">Show: Pause menu (SHIPPED) on the dashboard, then PR #1 merged, then the game: press Space, then Esc.</p>
+<p class="say">"Here's one that shipped. Pause menu. The first try drew the overlay but didn't expose it, so Krampus couldn't verify it. Tinsel fixed it in 98 seconds, Krampus passed it, it merged, and it went live about 30 seconds later."</p>
+
+<p class="t">2:25 – 2:50</p>
+<p class="show">Show: dashboard metrics bar.</p>
+<p class="say">"Measured today: elves build in 1.5 to 9 minutes, Krampus tests in about a minute, merge to live takes 30 seconds. A wish goes from idea to live in about 7 to 12 minutes, with proof at every step."</p>
+
+<p class="t">2:50 – 3:00</p>
+<p class="show">Show: dashboard.</p>
+<p class="say">"Factory droids build it, Vercel Board runs the floor, Vercel ships it. Night Workshop."</p>
+
+<h2>For the submission description</h2>
+<ul>
+  <li>Best use of Vercel Board: 0:15–0:45 and 1:50–2:25</li>
+  <li>Best use of Factory Primitives: 0:45–1:50</li>
+</ul>
+</body>
+</html>

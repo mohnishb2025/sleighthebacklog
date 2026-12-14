@@ -1,10 +1,13 @@
 import { wasPressed, type StepInput } from './actions';
 import { createInitialState, type GameState } from './state';
+import { coals } from './systems/coals';
 import { collisions } from './systems/collisions';
 import { movement } from './systems/movement';
 import { score } from './systems/score';
+import { sled } from './systems/sled';
 import { snow } from './systems/snow';
 import { spawn } from './systems/spawn';
+import { stars } from './systems/stars';
 
 /** Restart: a fresh run with the same seed, already flying. */
 export function restart(state: GameState): GameState {
@@ -21,7 +24,7 @@ export function update(state: GameState, input: StepInput, dt: number): GameStat
   let next: GameState = { ...state, tick: state.tick + 1 };
 
   if (next.status === 'title') {
-    if (!wasPressed(input, 'flap')) return next;
+    if (!wasPressed(input, 'flap')) return stars(next, input, dt);
     next = { ...next, status: 'playing' };
   }
 
@@ -38,12 +41,18 @@ export function update(state: GameState, input: StepInput, dt: number): GameStat
     next = { ...next, ui: { overlay: null, buttons: [] } };
   }
 
-  if (next.status !== 'playing' || next.paused) return next;
+  if (next.paused) return next;
+
+  // The sky is ambient: it keeps twinkling on the title and game-over screens.
+  next = stars(next, input, dt);
+  if (next.status !== 'playing') return next;
 
   next = movement(next, input, dt);
   next = spawn(next, input, dt);
+  next = coals(next, input, dt);
   next = score(next, input, dt);
   next = collisions(next, input, dt);
+  next = sled(next, input, dt);
   next = snow(next, input, dt);
   return next;
 }

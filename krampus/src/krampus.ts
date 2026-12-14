@@ -7,17 +7,22 @@ import { extractJson } from '../../head-elf/src/board.ts';
 import type { ExecFn } from '../../head-elf/src/exec.ts';
 import { shortId } from '../../head-elf/src/git.ts';
 import { log, logError, tail } from '../../head-elf/src/log.ts';
-import { formatReply, parseWish, replyLabels, type Wish } from '../../head-elf/src/toy.ts';
-import { errorMessage, isRecord, sleep } from '../../head-elf/src/util.ts';
+import { formatReply, parseReply, parseWish, replyLabels, type Wish } from '../../head-elf/src/toy.ts';
+import { errorMessage, isRecord, oneLine, sleep } from '../../head-elf/src/util.ts';
 import { loadPlaytest, writePlaytest } from './author.ts';
 import { latestPreview } from './preview.ts';
 import { runPlaytest } from './runner.ts';
-import { firstFailure, MAX_ATTEMPTS, parseAttempt, retryPair, verdictHeadline, verdictMarkdown, type Verdict } from './verdict.ts';
+import { runVisionCheck } from './vision.ts';
+import { onDutyMessage, postToDiscord, verdictMessage } from './discord.ts';
+import { issueDescription, type Linear, type Step } from '../../head-elf/src/linear.ts';
+import { firstFailure, isHostile, MAX_ATTEMPTS, parseAttempt, retryPair, verdictHeadline, verdictMarkdown, type Verdict } from './verdict.ts';
 
 export const KRAMPUS_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const REPO_ROOT = path.resolve(KRAMPUS_ROOT, '..');
 export const PROFILE = 'krampus';
 export const PRODUCTION_URL = 'https://sleigh-run-chi.vercel.app';
+/** Pause after a BLOCKED playtest before the loop looks for work again. */
+const BLOCKED_BACKOFF_MS = 60_000;
 
 export interface KrampusConfig {
   channel: string;
@@ -33,12 +38,20 @@ export interface KrampusConfig {
   testingMd: string;
   droidFile: string;
   bypassSecret?: string;
+  /** Model for the advisory vision check on key frames, or `off`. */
+  visionModel: string;
+  /** Discord webhook for verdict posts; unset turns them off. Never logged. */
+  discordWebhookUrl?: string;
+  /** The public dashboard, for links in Discord posts. */
+  workshopUrl: string;
 }
 
 export interface Deps {
   board: Board;
   exec: ExecFn;
   config: KrampusConfig;
+  /** Optional one-way mirror of each toy into Linear. */
+  linear?: Linear | null;
 }
 
 export type Outcome =
@@ -54,6 +67,77 @@ export interface PlaytestTarget {
   wish: Wish;
   prUrl: string | null;
   previewUrl: string | null;
+  /** First line of each progress reply on the build thread: what the elf says it built. */
+  buildNotes: string[];
+  /** Who won this build's auction and for how much; null when there was no auction. */
+  award: AwardInfo | null;
+}
+
+export interface AwardInfo {
+  elf: string;
+  profile: string;
+  gold: number;
+}
+
+/** The latest award reply on a build thread, if it names a winner and a positive bid. */
+export function awardOf(replies: BoardMessage[]): AwardInfo | null {
+  const award = replies.filter((r) => r.labels.kind === 'award').at(-1);
+  if (!award) return null;
+  const { payload } = parseReply(award.text);
+  if (!isRecord(payload)) return null;
+  const profile = typeof payload.profile === 'string' ? payload.profile : null;
+  const elf = typeof payload.winner === 'string' ? payload.winner : null;
+  const gold = isRecord(payload.bid) && typeof payload.bid.gold === 'number' ? payload.bid.gold : null;
+  if (!profile || !elf || gold === null || gold <= 0) return null;
+  return { elf, profile, gold };
+}
+
+/** Gold change for a verdict: the bid on PASS, minus half the bid (rounded up) on BROKEN. */
+export function payoutDelta(verdict: 'PASS' | 'BROKEN', gold: number): number {
+  return verdict === 'PASS' ? gold : -Math.ceil(gold / 2);
+}
+
+/** First lines of the build thread's progress replies, oldest first. */
+export function buildNotes(replies: BoardMessage[]): string[] {
+  return replies
+    .filter((r) => r.labels.kind === 'progress')
+    .map((r) => (r.text ?? '').split('\n')[0]?.trim() ?? '')
+    .filter((line) => line.length > 0);
+}
+
+/** Cuts long arrays so a state sample stays small enough to read. */
+function compactState(_key: string, value: unknown): unknown {
+  if (Array.isArray(value) && value.length > 4) return [...value.slice(0, 3), `...(${value.length} items in all)`];
+  return value;
+}
+
+/** Real `state()` from the preview at the title screen and after about 3 s of play, as JSON; null if it cannot be read. */
+export async function sampleState(previewUrl: string, outDir: string, bypassSecret?: string): Promise<string | null> {
+  let sample: unknown = null;
+  try {
+    await runPlaytest({
+      previewUrl,
+      prUrl: null,
+      outDir,
+      bypassSecret,
+      timeoutMs: 30_000,
+      playtest: async (_page, game) => {
+        await game.ready();
+        await game.pause();
+        await game.seed(42);
+        const title = await game.state();
+        for (let i = 0; i < 9; i++) {
+          await game.press('Space');
+          await game.step(20);
+        }
+        sample = { titleScreen: title, afterAbout3sOfPlay: await game.state() };
+        return [];
+      },
+    });
+  } catch (err) {
+    logError(PROFILE, `could not sample state from ${previewUrl}: ${errorMessage(err)}`);
+  }
+  return sample ? JSON.stringify(sample, compactState, 2) : null;
 }
 
 /** Reads the playtest task and its build thread into everything a playtest needs. */
@@ -71,6 +155,8 @@ export async function resolveTarget(board: Board, playtest: BoardMessage): Promi
     wish: parseWish(build.message.text),
     prUrl: preview?.prUrl ?? null,
     previewUrl: preview?.previewUrl ?? null,
+    buildNotes: buildNotes(build.replies),
+    award: awardOf(build.replies),
   };
 }
 
@@ -109,10 +195,83 @@ async function commentOnPr(deps: Deps, prUrl: string | null, body: string, scrat
   }
 }
 
-async function say(deps: Deps, threadId: string, kind: 'verdict' | 'shipped' | 'retry', toyId: string, headline: string, payload: unknown, attach?: string[]) {
+async function say(deps: Deps, threadId: string, kind: 'verdict' | 'shipped' | 'retry' | 'payout', toyId: string, headline: string, payload: unknown, attach?: string[]) {
   return retrying(`Board ${kind} reply`, () =>
     deps.board.reply(threadId, formatReply(headline, payload), { as: PROFILE, labels: replyLabels(kind, toyId), attach }),
   );
+}
+
+/** Mirrors a verdict into the toy's Linear issue (if configured): a comment, and a state when given. Never throws. */
+async function mirrorVerdict(deps: Deps, t: PlaytestTarget, v: Verdict, step: Step | undefined, note: string): Promise<void> {
+  const linear = deps.linear;
+  if (!linear) return;
+  const failed = v.assertions.filter((a) => !a.pass && !isHostile(a)).slice(0, 5);
+  const gold = t.award && v.verdict !== 'BLOCKED' ? payoutDelta(v.verdict, t.award.gold) : null;
+  const lines = [
+    `**${verdictHeadline(v)}** (attempt ${t.attempt})`,
+    note,
+    ...failed.map((a) => `- ✗ ${oneLine(a.detail ? `${a.name}: ${a.detail}` : a.name, 300)}`),
+    ...(v.consoleErrors[0] ? [`- Console error: ${oneLine(v.consoleErrors[0], 200)}`] : []),
+    ...(v.vision ? [`Vision check (advisory): ${v.vision.visible ? 'visible' : 'not visible'}, ${v.vision.confidence.toFixed(2)}${v.vision.bug ? ` - ${oneLine(v.vision.bug, 150)}` : ''}`] : []),
+    ...(gold !== null && t.award ? [`Gold: ${t.award.elf} ${gold >= 0 ? '+' : ''}${gold}`] : []),
+    `Replay GIF and full history: ${linear.toyUrl(t.toyId)}`,
+  ].filter(Boolean);
+  await linear.update(
+    { toyId: t.toyId, title: t.wish.title, description: issueDescription(t.wish, linear.toyUrl(t.toyId)) },
+    { step, comment: lines.join('\n'), log: (m) => logError(PROFILE, m) },
+  );
+}
+
+/** Tells the Discord channel about a verdict, with the replay GIF. Best effort: never throws. */
+async function notifyDiscord(deps: Deps, t: PlaytestTarget, v: Verdict, shippedUrl: string | null): Promise<void> {
+  const url = deps.config.discordWebhookUrl;
+  if (!url || v.verdict === 'BLOCKED') return;
+  const goldDelta = t.award ? payoutDelta(v.verdict, t.award.gold) : null;
+  const message = verdictMessage({
+    verdict: v,
+    title: t.wish.title,
+    toyId: t.toyId,
+    attempt: t.attempt,
+    elf: t.award?.elf ?? null,
+    bid: t.award?.gold ?? null,
+    goldDelta,
+    shippedUrl,
+    workshopUrl: deps.config.workshopUrl,
+    hasGif: Boolean(v.gifPath),
+  });
+  try {
+    await postToDiscord(url, message, v.gifPath);
+  } catch (err) {
+    logError(PROFILE, `could not post to Discord: ${errorMessage(err)}`);
+  }
+}
+
+/** Posts the gold change for this verdict on the build thread. Best effort: the ledger is read from verdicts anyway. */
+async function payOut(deps: Deps, t: PlaytestTarget, verdict: 'PASS' | 'BROKEN'): Promise<void> {
+  if (!t.award) return;
+  const delta = payoutDelta(verdict, t.award.gold);
+  const headline = delta >= 0 ? `${t.award.elf} earns ${delta} gold (PASS)` : `${t.award.elf} pays ${-delta} gold (BROKEN)`;
+  try {
+    await say(deps, t.buildTaskId, 'payout', t.toyId, headline, { elf: t.award.elf, profile: t.award.profile, bid: t.award.gold, delta, verdict });
+  } catch (err) {
+    logError(PROFILE, `could not post the payout: ${errorMessage(err)}`);
+  }
+}
+
+/** True when GitHub says the PR cannot merge into its base because of conflicts. Waits briefly while GitHub computes it. */
+async function prConflicts(deps: Deps, prUrl: string): Promise<boolean> {
+  for (let i = 0; i < 4; i++) {
+    try {
+      const view = extractJson(await gh(deps, ['pr', 'view', prUrl, '--json', 'mergeable']));
+      const mergeable = isRecord(view) ? view.mergeable : undefined;
+      if (mergeable === 'CONFLICTING') return true;
+      if (mergeable === 'MERGEABLE') return false;
+    } catch (err) {
+      logError(PROFILE, `could not read mergeable state of ${prUrl}: ${errorMessage(err)}`);
+    }
+    await sleep(3_000);
+  }
+  return false;
 }
 
 async function ship(deps: Deps, t: PlaytestTarget): Promise<string | null> {
@@ -124,8 +283,14 @@ async function ship(deps: Deps, t: PlaytestTarget): Promise<string | null> {
   return merge;
 }
 
-async function retryOrGiveUp(deps: Deps, t: PlaytestTarget, v: Verdict): Promise<{ buildTaskId: string; playtestTaskId: string } | null> {
-  if (t.attempt >= MAX_ATTEMPTS) {
+async function retryOrGiveUp(
+  deps: Deps,
+  t: PlaytestTarget,
+  v: Verdict,
+  opts: { ignoreLimit?: boolean } = {},
+): Promise<{ buildTaskId: string; playtestTaskId: string } | null> {
+  // A merge conflict is not the elf's fault, so it may go past the attempt limit.
+  if (!opts.ignoreLimit && t.attempt >= MAX_ATTEMPTS) {
     await deps.board.block(t.buildTaskId, 'needs a human').catch((err) => logError(PROFILE, `could not block ${t.buildTaskId}: ${errorMessage(err)}`));
     log(PROFILE, `attempt ${t.attempt} of ${MAX_ATTEMPTS} failed; ${t.buildTaskId} needs a human`);
     return null;
@@ -140,6 +305,61 @@ async function retryOrGiveUp(deps: Deps, t: PlaytestTarget, v: Verdict): Promise
     logError(PROFILE, `could not post the retry reply: ${errorMessage(err)}`),
   );
   return { buildTaskId: build.id, playtestTaskId: playtest.id };
+}
+
+/**
+ * Runs the advisory vision check on the replay's key frames and stores the result on the verdict. Never throws and
+ * never changes PASS/BROKEN. Returns the Factory credits it used.
+ */
+async function addVision(deps: Deps, v: Verdict, wish: Wish, workDir: string, scope: string): Promise<number | null> {
+  if (v.verdict === 'BLOCKED' || !v.keyFrames?.length || deps.config.visionModel === 'off') return null;
+  try {
+    const { vision, credits } = await runVisionCheck(deps.exec, {
+      droidPath: deps.config.droidPath,
+      model: deps.config.visionModel,
+      frames: v.keyFrames,
+      wish,
+      workDir,
+      timeoutMs: 3 * 60_000,
+    });
+    v.vision = vision;
+    if (vision) log(scope, `vision: ${vision.visible ? 'visible' : 'not visible'} ${vision.confidence.toFixed(2)}${vision.bug ? ` (${vision.bug})` : ''}`);
+    return credits;
+  } catch (err) {
+    logError(scope, `vision check skipped: ${errorMessage(err)}`);
+    return null;
+  }
+}
+
+/** Writes and runs a playtest for a task without claiming, posting, merging or retrying. */
+export async function dryRun(deps: Deps, playtestTaskId: string): Promise<Verdict | { blocked: string }> {
+  const { board, config } = deps;
+  const t = await resolveTarget(board, (await board.read(playtestTaskId)).message);
+  if (!t.previewUrl) return { blocked: 'the build thread has no preview URL' };
+  const id = `dry-${shortId(playtestTaskId)}`;
+  const scope = `${PROFILE} ${id}`;
+  log(scope, 'sampling state() from the preview');
+  const stateSample = await sampleState(t.previewUrl, path.join(config.outputRoot, id, 'state-sample'), config.bypassSecret);
+  log(scope, 'writing the playtest with the Krampus droid');
+  const { file } = await writePlaytest(deps.exec, {
+    droidPath: config.droidPath,
+    workspaceDir: path.join(config.workspaceRoot, id),
+    testingMdPath: config.testingMd,
+    wish: t.wish,
+    context: { notes: t.buildNotes, stateSample },
+    model: config.model,
+    reasoning: config.reasoning,
+    droidFile: config.droidFile,
+    timeoutMs: config.droidTimeoutMs,
+  });
+  log(scope, `playing ${t.previewUrl}`);
+  const outDir = path.join(config.outputRoot, id);
+  const v = await runPlaytest({ previewUrl: t.previewUrl, prUrl: t.prUrl, playtest: await loadPlaytest(file), outDir, bypassSecret: config.bypassSecret });
+  await addVision(deps, v, t.wish, path.join(config.workspaceRoot, `${id}-vision`), scope);
+  fs.mkdirSync(outDir, { recursive: true });
+  fs.writeFileSync(path.join(outDir, 'verdict.json'), JSON.stringify(v, null, 2));
+  log(scope, verdictHeadline(v));
+  return v;
 }
 
 /** Plays one playtest task end to end: claim, write, run, post, then ship, retry or release. */
@@ -164,21 +384,26 @@ export async function playOnce(deps: Deps, playtestTaskId: string, opts: { alrea
   let finished = false;
   try {
     if (!t.previewUrl) {
+      // The build task is finished, so its thread will never get a preview. Releasing the task would only let the
+      // loop claim it again at once; fail it so a person can resume the toy.
       const reason = 'the build thread has no preview URL';
       await say(deps, t.buildTaskId, 'verdict', t.toyId, `Krampus: BLOCKED - ${reason}`, { verdict: 'BLOCKED', reason, prUrl: t.prUrl });
-      await board.release(playtestTaskId, { as: PROFILE });
+      await board.fail(playtestTaskId, `BLOCKED: ${reason}`, { as: PROFILE });
       finished = true;
       return { status: 'blocked', reason };
     }
 
     const id = shortId(playtestTaskId);
     const workspaceDir = path.join(config.workspaceRoot, id);
+    log(scope, 'sampling state() from the preview');
+    const stateSample = await sampleState(t.previewUrl, path.join(config.outputRoot, id, 'state-sample'), config.bypassSecret);
     log(scope, 'writing the playtest with the Krampus droid');
-    const file = await writePlaytest(deps.exec, {
+    const { file, credits } = await writePlaytest(deps.exec, {
       droidPath: config.droidPath,
       workspaceDir,
       testingMdPath: config.testingMd,
       wish: t.wish,
+      context: { notes: t.buildNotes, stateSample },
       model: config.model,
       reasoning: config.reasoning,
       droidFile: config.droidFile,
@@ -188,11 +413,14 @@ export async function playOnce(deps: Deps, playtestTaskId: string, opts: { alrea
     log(scope, `playing ${t.previewUrl}`);
     const outDir = path.join(config.outputRoot, id);
     const v = await runPlaytest({ previewUrl: t.previewUrl, prUrl: t.prUrl, playtest, outDir, bypassSecret: config.bypassSecret });
+    const visionCredits = await addVision(deps, v, t.wish, path.join(config.workspaceRoot, `${id}-vision`), scope);
     fs.mkdirSync(outDir, { recursive: true });
     fs.writeFileSync(path.join(outDir, 'verdict.json'), JSON.stringify(v, null, 2));
     log(scope, verdictHeadline(v));
 
-    await say(deps, t.buildTaskId, 'verdict', t.toyId, verdictHeadline(v), v, v.gifPath ? [v.gifPath] : undefined);
+    const spent = (credits ?? 0) + (visionCredits ?? 0);
+    const { keyFrames: _frames, ...posted } = v;
+    await say(deps, t.buildTaskId, 'verdict', t.toyId, verdictHeadline(v), { ...posted, factoryCredits: spent || null }, v.gifPath ? [v.gifPath] : undefined);
     if (v.verdict !== 'BLOCKED') await commentOnPr(deps, t.prUrl, verdictMarkdown(v, t.buildTaskId), outDir);
 
     if (v.verdict === 'BLOCKED') {
@@ -201,9 +429,31 @@ export async function playOnce(deps: Deps, playtestTaskId: string, opts: { alrea
       return { status: 'blocked', reason: v.reason ?? 'unknown' };
     }
     if (v.verdict === 'PASS') {
+      if (t.prUrl && (await prConflicts(deps, t.prUrl))) {
+        // Another toy shipped while this one was in the workshop. Send it back so Head Elf merges main and the elf
+        // resolves the conflicts; never merge by hand here.
+        const conflict: Verdict = {
+          ...v,
+          verdict: 'BROKEN',
+          assertions: [
+            ...v.assertions,
+            { name: 'Merge: the PR merges cleanly into main', pass: false, detail: 'GitHub reports merge conflicts with main (another toy shipped first). Merge main and resolve the conflicts, keeping both features.' },
+          ],
+        };
+        log(scope, 'PASS, but the PR conflicts with main; sending it back to merge main');
+        await say(deps, t.buildTaskId, 'verdict', t.toyId, 'Krampus: PASS, but the PR conflicts with main. Sent back to merge main.', conflict);
+        await board.fail(playtestTaskId, 'PR conflicts with main', { as: PROFILE });
+        finished = true;
+        const retry = await retryOrGiveUp(deps, t, conflict, { ignoreLimit: true });
+        await mirrorVerdict(deps, t, v, 'progress', 'The playtest passed, but the PR conflicts with main (another toy shipped first). Sent back to merge main.');
+        return { status: 'broken', verdict: conflict, retry };
+      }
       // Ship first: a Board claim problem must never block a merge Krampus has approved.
       finished = true;
       const mergeCommit = await ship(deps, t);
+      await payOut(deps, t, 'PASS');
+      await notifyDiscord(deps, t, v, PRODUCTION_URL);
+      await mirrorVerdict(deps, t, v, 'done', `Merged and live: ${PRODUCTION_URL}`);
       try {
         await board.complete(playtestTaskId, verdictHeadline(v), { as: PROFILE });
       } catch (err) {
@@ -213,7 +463,17 @@ export async function playOnce(deps: Deps, playtestTaskId: string, opts: { alrea
     }
     await board.fail(playtestTaskId, firstFailure(v), { as: PROFILE });
     finished = true;
-    return { status: 'broken', verdict: v, retry: await retryOrGiveUp(deps, t, v) };
+    await payOut(deps, t, 'BROKEN');
+    await notifyDiscord(deps, t, v, null);
+    const retry = await retryOrGiveUp(deps, t, v);
+    await mirrorVerdict(
+      deps,
+      t,
+      v,
+      retry ? 'progress' : undefined,
+      retry ? `Sent back to the workshop: attempt ${t.attempt + 1} is on the Nice List.` : `Out of attempts (${MAX_ATTEMPTS}); this toy needs a human.`,
+    );
+    return { status: 'broken', verdict: v, retry };
   } finally {
     clearInterval(renew);
     if (!finished) {
@@ -225,12 +485,40 @@ export async function playOnce(deps: Deps, playtestTaskId: string, opts: { alrea
 /** Claims ready playtest tasks as `krampus` until stopped, checking every `pollMs`. */
 export async function runLoop(deps: Deps, signal: AbortSignal): Promise<void> {
   log(PROFILE, `watching ${deps.config.channel} for playtest tasks`);
+  if (deps.config.discordWebhookUrl) {
+    // Also proves the webhook works every time Krampus starts.
+    await postToDiscord(deps.config.discordWebhookUrl, onDutyMessage(deps.config.workshopUrl))
+      .then(() => log(PROFILE, 'posted the on-duty message to Discord'))
+      .catch((err: unknown) => logError(PROFILE, `could not post to Discord: ${errorMessage(err)}`));
+  }
   while (!signal.aborted) {
     try {
       const task = await deps.board.claimReady(deps.config.channel, { as: PROFILE, label: 'kind=playtest', signal });
       if (task) {
         const outcome = await playOnce(deps, task.id, { alreadyClaimed: true });
         log(PROFILE, `${task.id}: ${outcome.status}`);
+        // A released BLOCKED task is ready again at once; wait before looking so it is not replayed every few seconds.
+        if (outcome.status === 'blocked') await sleep(BLOCKED_BACKOFF_MS, signal).catch(() => undefined);
+        continue;
+      }
+      // `claim --ready` can answer nothing_ready while the list shows ready playtests (seen for wishes made in the
+      // live Workshop form). Fall back to a listed ready playtest and claim it by id.
+      const ready = await deps.board.listTasks(deps.config.channel, { state: 'ready', label: 'kind=playtest', limit: 10 });
+      // A playtest is briefly "ready" between being created and being told to wait for its build. Only take one
+      // whose build task has completed, so there is a preview to play.
+      let next: BoardMessage | undefined;
+      for (const candidate of [...ready].reverse()) {
+        const buildId = candidate.labels.toy;
+        if (!buildId) continue;
+        if ((await deps.board.read(buildId)).message.task?.state === 'completed') {
+          next = candidate;
+          break;
+        }
+      }
+      if (next) {
+        const outcome = await playOnce(deps, next.id);
+        log(PROFILE, `${next.id}: ${outcome.status}`);
+        if (outcome.status === 'blocked') await sleep(BLOCKED_BACKOFF_MS, signal).catch(() => undefined);
         continue;
       }
     } catch (err) {

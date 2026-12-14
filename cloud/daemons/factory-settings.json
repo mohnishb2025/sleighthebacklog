@@ -1,0 +1,28 @@
+{
+    "customModels":  [
+                         {
+                             "model":  "anthropic/claude-opus-5.5",
+                             "displayName":  "anthropic/claude-opus-5.5",
+                             "baseUrl":  "https://ai-gateway.vercel.sh/coding-agent/v1",
+                             "apiKey":  "${AI_GATEWAY_API_KEY}",
+                             "provider":  "generic-chat-completion-api",
+                             "maxOutputTokens":  128000
+                         },
+                         {
+                             "model":  "anthropic/claude-sonnet-5.5",
+                             "displayName":  "anthropic/claude-sonnet-5.5",
+                             "baseUrl":  "https://ai-gateway.vercel.sh/coding-agent/v1",
+                             "apiKey":  "${AI_GATEWAY_API_KEY}",
+                             "provider":  "generic-chat-completion-api",
+                             "maxOutputTokens":  128000
+                         },
+                         {
+                             "model":  "anthropic/claude-fable-5.2",
+                             "displayName":  "anthropic/claude-fable-5.2",
+                             "baseUrl":  "https://ai-gateway.vercel.sh/coding-agent/v1",
+                             "apiKey":  "${AI_GATEWAY_API_KEY}",
+                             "provider":  "generic-chat-completion-api",
+                             "maxOutputTokens":  128000
+                         }
+                     ]
+}

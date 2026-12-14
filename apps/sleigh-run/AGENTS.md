@@ -18,13 +18,14 @@ Sleigh Run is a small endless side-scroller: Vite + TypeScript (strict) + Canvas
 | `src/game/rng.ts` | mulberry32 PRNG; its state lives in `GameState.rngState` |
 | `src/game/geometry.ts` | Hitboxes and overlap test |
 | `src/game/systems/movement.ts` | Gravity, Space impulse with 200 ms cooldown, world scroll, speed ramp |
-| `src/game/systems/spawn.ts` | Culling and spawning roofs, chimneys and presents |
+| `src/game/systems/spawn.ts` | Culling and spawning roofs, chimneys, presents, trees and coals |
 | `src/game/systems/score.ts` | Collecting presents (+10 each) |
-| `src/game/systems/collisions.ts` | Roof hits and falling off the bottom end the run |
+| `src/game/systems/coals.ts` | Coal cycle: idle wait, warning glow, screen-wide fire beam |
+| `src/game/systems/collisions.ts` | Roof hits, falling off the bottom, coals and fire beams end the run |
 | `src/game/systems/render.ts` | Draws a frame from state. Never changes state |
 | `src/__tests__/` | Vitest unit tests (pure logic, no DOM). `helpers.ts` has `playing()`, `step()`, `stepN()` |
 
-Update order inside `update()`: movement, spawn, score, collisions.
+Update order inside `update()`: movement, spawn, coals, score, collisions.
 
 ## Rules
 

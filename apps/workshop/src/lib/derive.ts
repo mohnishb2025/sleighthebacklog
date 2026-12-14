@@ -2,7 +2,48 @@ import { firstUrl, isRecord, num, parseReply, parseWishText, str } from './parse
 import type { Wish } from './wish';
 
 export type ToyState = 'open' | 'bidding' | 'building' | 'playtest' | 'broken' | 'shipped' | 'blocked' | 'failed';
-export type ReplyKind = 'bid' | 'progress' | 'preview' | 'verdict' | 'shipped' | 'payout' | 'retry';
+export type ReplyKind = 'bid' | 'award' | 'progress' | 'preview' | 'verdict' | 'shipped' | 'payout' | 'retry';
+
+/** Every elf starts with this much gold. */
+export const STARTING_GOLD = 100;
+/** The elves on the roster, shown even before they have won anything. */
+export const ROSTER_ELVES = ['Tinsel', 'Sprocket', 'Holly'] as const;
+
+/** One gold change: the elf that won a build attempt's auction, settled by Krampus's verdict on that attempt. */
+export interface LedgerEntry {
+  elf: string;
+  bid: number;
+  delta: number;
+  verdict: 'PASS' | 'BROKEN';
+  attempt: number;
+  at: string;
+}
+
+export interface RosterEntry {
+  elf: string;
+  gold: number;
+  won: number;
+  passed: number;
+  broken: number;
+  /** Factory credits spent on this elf's builds, and how many builds reported them. */
+  buildCredits: number;
+  builds: number;
+}
+
+/** Real cost of a toy in Factory credits, as reported by droid on Board replies. */
+export interface ToyCost {
+  quotes: number;
+  builds: number;
+  playtests: number;
+  total: number;
+}
+
+/** 1234 -> "1.2k", 2_500_000 -> "2.5M". */
+export function formatCredits(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(n >= 100_000 ? 0 : 1)}k`;
+  return String(Math.round(n));
+}
 
 export interface BoardAttachment {
   id: string;
@@ -80,6 +121,12 @@ export interface ToyView {
   taskState: string;
   winner: string | null;
   bids: Bid[];
+  /** Auctions won on this toy, one per build attempt that went to market. */
+  awards: { elf: string; gold: number | null; attempt: number }[];
+  ledger: LedgerEntry[];
+  cost: ToyCost;
+  /** Factory credits per build, by the elf that built it. */
+  buildCosts: { elf: string; credits: number }[];
   latestProgress: string | null;
   progress: string[];
   prUrl: string | null;
@@ -104,6 +151,8 @@ export interface Metrics {
   inProgress: number;
   krampusCatches: number;
   avgMinutesToShip: number | null;
+  /** Factory credits reported across all toys (quotes, builds, playtests). */
+  creditsUsed: number;
 }
 
 export interface ToyGroup {
@@ -285,7 +334,13 @@ export function deriveToy(group: ToyGroup): ToyDetail {
   const wish = parseWishText(first.root.text, first.root.labels.skill);
 
   const replies = repliesOf([...group.builds, ...group.playtests]).sort((a, b) => byTime(a.msg, b.msg));
-  const ofKind = (k: ReplyKind) => replies.filter((r) => r.msg.labels.kind === k);
+  // A BLOCKED verdict means Krampus could not play the build at all (no preview, page did not load). It is neither a
+  // pass nor a catch, so it is left out of verdicts, the Booth and the gold ledger (it stays in the timeline).
+  const isBlocked = (m: BoardMsg) => {
+    const { headline, payload } = parseReply(m.text);
+    return (payload && str(payload.verdict)?.toUpperCase() === 'BLOCKED') || /^Krampus:\s*BLOCKED\b/i.test(headline);
+  };
+  const ofKind = (k: ReplyKind) => replies.filter((r) => r.msg.labels.kind === k && !(k === 'verdict' && isBlocked(r.msg)));
 
   const bids: Bid[] = ofKind('bid').map(({ msg }) => {
     const { headline, payload } = parseReply(msg.text);
@@ -298,6 +353,50 @@ export function deriveToy(group: ToyGroup): ToyDetail {
       at: msg.createdAt,
     };
   });
+  // The latest award on each build task: who won that attempt and for how much gold.
+  const awardByTask = new Map<string, { elf: string; gold: number | null; attempt: number }>();
+  for (const r of ofKind('award')) {
+    const { payload } = parseReply(r.msg.text);
+    const profile = payload ? str(payload.profile) : null;
+    const elf = (payload && str(payload.winner)) ?? (profile ? elfName(profile) : null);
+    if (!elf) continue;
+    const bid = payload && isRecord(payload.bid) ? num(payload.bid.gold) : null;
+    awardByTask.set(r.taskId, { elf, gold: bid, attempt: r.attempt });
+  }
+  const awards = [...awardByTask.values()];
+
+  // Krampus settles each attempt's bid: +bid on PASS, -ceil(bid/2) on BROKEN. A send-back for a merge conflict with
+  // main is not the elf's fault and costs nothing.
+  // Verdicts normally sit on the build thread; one on a playtest thread belongs to the build that playtest needs.
+  const playtestToBuild = new Map(group.playtests.map((p) => [p.root.id, p.root.labels.toy ?? '']));
+  const ledger: LedgerEntry[] = ofKind('verdict').flatMap((r) => {
+    const award = awardByTask.get(playtestToBuild.get(r.taskId) || r.taskId);
+    if (!award || award.gold === null || award.gold <= 0) return [];
+    const v = parseVerdict(r.msg, r.attempt);
+    if (/conflicts with main/i.test(v.headline)) return [];
+    const delta = v.verdict === 'PASS' ? award.gold : -Math.ceil(award.gold / 2);
+    return [{ elf: award.elf, bid: award.gold, delta, verdict: v.verdict, attempt: r.attempt, at: r.msg.createdAt }];
+  });
+
+  // Real cost: the Factory credits droid reported for each quote, build and playtest.
+  const creditsOf = (payload: Record<string, unknown> | null): number => {
+    if (!payload) return 0;
+    const direct = num(payload.factoryCredits);
+    if (direct !== null) return direct;
+    const usage = isRecord(payload.droidUsage) ? num(payload.droidUsage.factory_credits) : null;
+    return usage ?? 0;
+  };
+  const buildCosts = ofKind('preview').flatMap((r) => {
+    const { payload } = parseReply(r.msg.text);
+    const credits = creditsOf(payload);
+    const elf = (payload && str(payload.elf)) ?? who(r.msg);
+    return credits > 0 ? [{ elf, credits }] : [];
+  });
+  const quoteCredits = ofKind('bid').reduce((n, r) => n + creditsOf(parseReply(r.msg.text).payload), 0);
+  const buildCredits = buildCosts.reduce((n, b) => n + b.credits, 0);
+  const playtestCredits = ofKind('verdict').reduce((n, r) => n + creditsOf(parseReply(r.msg.text).payload), 0);
+  const cost: ToyCost = { quotes: quoteCredits, builds: buildCredits, playtests: playtestCredits, total: quoteCredits + buildCredits + playtestCredits };
+
   const progress = ofKind('progress').map((r) => parseReply(r.msg.text).headline);
   const progressMsgs = ofKind('progress');
 
@@ -366,7 +465,7 @@ export function deriveToy(group: ToyGroup): ToyDetail {
       return {
         id: msg.id,
         taskId,
-        kind: k && ['bid', 'progress', 'preview', 'verdict', 'shipped', 'payout', 'retry'].includes(k) ? k : 'note',
+        kind: k && ['bid', 'award', 'progress', 'preview', 'verdict', 'shipped', 'payout', 'retry'].includes(k) ? k : 'note',
         who: who(msg),
         headline,
         payload,
@@ -390,6 +489,10 @@ export function deriveToy(group: ToyGroup): ToyDetail {
     taskState: buildState,
     winner,
     bids,
+    awards,
+    ledger,
+    cost,
+    buildCosts,
     latestProgress: progress.at(-1) ?? null,
     progress: progress.slice(-5),
     prUrl,
@@ -424,7 +527,37 @@ export function computeMetrics(toys: ToyView[]): Metrics {
     inProgress: toys.filter((t) => IN_PROGRESS.includes(t.state)).length,
     krampusCatches: toys.reduce((n, t) => n + t.verdicts.filter((v) => v.verdict === 'BROKEN').length, 0),
     avgMinutesToShip: durations.length ? Math.round((durations.reduce((a, b) => a + b, 0) / durations.length) * 10) / 10 : null,
+    creditsUsed: toys.reduce((n, t) => n + (t.cost?.total ?? 0), 0),
   };
+}
+
+/** Each elf's gold (starting at 100) and record, from every toy's awards and ledger. Richest first. */
+export function computeRoster(toys: (Pick<ToyView, 'awards' | 'ledger'> & Partial<Pick<ToyView, 'buildCosts'>>)[]): RosterEntry[] {
+  const fresh = (elf: string): RosterEntry => ({ elf, gold: STARTING_GOLD, won: 0, passed: 0, broken: 0, buildCredits: 0, builds: 0 });
+  const roster = new Map<string, RosterEntry>(ROSTER_ELVES.map((elf) => [elf, fresh(elf)]));
+  const entry = (elf: string) => {
+    let e = roster.get(elf);
+    if (!e) roster.set(elf, (e = fresh(elf)));
+    return e;
+  };
+  for (const toy of toys) {
+    for (const b of toy.buildCosts ?? []) {
+      const e = entry(b.elf);
+      e.buildCredits += b.credits;
+      e.builds += 1;
+    }
+  }
+  for (const toy of toys) {
+    // Tolerate toys derived by an older build (a warm server cache) that have no ledger yet.
+    for (const a of toy.awards ?? []) entry(a.elf).won += 1;
+    for (const l of toy.ledger ?? []) {
+      const e = entry(l.elf);
+      e.gold += l.delta;
+      if (l.verdict === 'PASS') e.passed += 1;
+      else e.broken += 1;
+    }
+  }
+  return [...roster.values()].sort((a, b) => b.gold - a.gold || a.elf.localeCompare(b.elf));
 }
 
 /** Newest activity first, so the Nice List shows what is moving. */

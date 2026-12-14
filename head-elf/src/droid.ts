@@ -9,6 +9,16 @@ export interface DroidResult {
   sessionId: string | null;
   usage: unknown;
   durationMs: number | null;
+  /** Factory credits this run used, its subagents included; null when droid did not report them. */
+  credits: number | null;
+}
+
+/** `usage.factory_credits` plus `child_usage.factory_credits` from `droid exec -o json`, or null when neither is there. */
+export function factoryCredits(usage: unknown, childUsage?: unknown): number | null {
+  const of = (u: unknown) => (isRecord(u) && typeof u.factory_credits === 'number' && Number.isFinite(u.factory_credits) ? u.factory_credits : null);
+  const own = of(usage);
+  const child = of(childUsage);
+  return own === null && child === null ? null : (own ?? 0) + (child ?? 0);
 }
 
 /** Reads `droid exec -o json` output: `{ is_error, result, session_id, usage, ... }`. */
@@ -23,6 +33,7 @@ export function parseDroidOutput(stdout: string): DroidResult | null {
     sessionId: typeof payload.session_id === 'string' ? payload.session_id : null,
     usage: payload.usage ?? null,
     durationMs: typeof payload.duration_ms === 'number' ? payload.duration_ms : null,
+    credits: factoryCredits(payload.usage, payload.child_usage),
   };
 }
 

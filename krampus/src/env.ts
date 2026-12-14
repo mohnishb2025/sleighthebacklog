@@ -23,8 +23,12 @@ export function readDotEnv(file: string): Record<string, string> {
   }
 }
 
+/** A secret from the environment, else from `krampus/.env`. Values are never logged. */
+export function secretFrom(name: string, envFile: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  return env[name]?.trim() || readDotEnv(envFile)[name]?.trim() || undefined;
+}
+
 /** The Vercel protection bypass secret from the environment, else from `krampus/.env`. */
 export function bypassSecret(envFile: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
-  const name = 'VERCEL_AUTOMATION_BYPASS_SECRET';
-  return env[name]?.trim() || readDotEnv(envFile)[name]?.trim() || undefined;
+  return secretFrom('VERCEL_AUTOMATION_BYPASS_SECRET', envFile, env);
 }

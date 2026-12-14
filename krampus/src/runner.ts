@@ -7,6 +7,7 @@ import { createGame, type Game } from './game.ts';
 import { encodeGif, frameDelays } from './gif.ts';
 import { testUrl } from './preview.ts';
 import { computeVerdict, normalizeAssertions, type Assertion, type Verdict } from './verdict.ts';
+import { pickEvenly } from './vision.ts';
 
 export type PlaytestFn = (page: Page, game: Game) => Promise<unknown>;
 
@@ -27,12 +28,19 @@ const RECORD_CAP_MS = 8_000;
 /** Kept back from the overall timeout so the GIF still gets encoded after a stuck playtest. */
 const ENCODE_RESERVE_MS = 12_000;
 
-/**
- * Vision check hook (not implemented yet). Later: send frames from the replay to a vision model and
- * return a failed assertion when the screen does not match the criteria. Returning null skips it.
- */
-export async function visionCheck(_input: { gifPath: string | null; previewUrl: string }): Promise<Assertion | null> {
-  return null;
+/** How many replay frames are saved as stills for the vision check. */
+export const KEY_FRAMES = 4;
+
+/** Writes `count` evenly spaced frames as JPEGs into `dir` and returns their paths. */
+function saveKeyFrames(frames: Frame[], dir: string, count = KEY_FRAMES): string[] {
+  const picked = pickEvenly(frames, count);
+  if (picked.length === 0) return [];
+  fs.mkdirSync(dir, { recursive: true });
+  return picked.map((f, i) => {
+    const file = path.join(dir, `frame-${i + 1}.jpg`);
+    fs.writeFileSync(file, f.jpeg);
+    return file;
+  });
 }
 
 /** Why a loaded page is not the game: Vercel login, SSO wall or an auth status. Null when it looks fine. */
@@ -141,6 +149,9 @@ export async function runPlaytest(opts: RunOptions): Promise<Verdict> {
         ? { extraHTTPHeaders: { 'x-vercel-protection-bypass': opts.bypassSecret, 'x-vercel-set-bypass-cookie': 'true' } }
         : {}),
     });
+    // tsx/esbuild wraps named functions in __name(...); functions sent to page.evaluate carry that call into the
+    // browser, where __name does not exist. A no-op shim keeps playtests from failing on Krampus's own script.
+    await context.addInitScript({ content: 'globalThis.__name = globalThis.__name || ((fn) => fn);' });
     const page = await context.newPage();
     page.on('console', (msg) => {
       if (msg.type() === 'error') consoleErrors.push(oneLine(redact(msg.text()), 500));
@@ -171,9 +182,13 @@ export async function runPlaytest(opts: RunOptions): Promise<Verdict> {
     limit.cancel();
     const frames = await recorder.stop();
     const gifPath = await framesToGif(browser, frames, path.join(opts.outDir, 'replay.gif')).catch(() => null);
-    const vision = await visionCheck({ gifPath, previewUrl: opts.previewUrl }).catch(() => null);
-    if (vision) assertions.push(vision);
-    return { verdict: computeVerdict(assertions, consoleErrors), assertions, consoleErrors, gifPath, durationMs: Date.now() - started, ...base };
+    let keyFrames: string[] = [];
+    try {
+      keyFrames = saveKeyFrames(frames, path.join(opts.outDir, 'frames'));
+    } catch {
+      // The vision check is optional; no stills just means it is skipped.
+    }
+    return { verdict: computeVerdict(assertions, consoleErrors), assertions, consoleErrors, gifPath, keyFrames, durationMs: Date.now() - started, ...base };
   } finally {
     await browser.close().catch(() => undefined);
   }
