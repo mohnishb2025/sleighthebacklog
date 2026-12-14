@@ -1,3 +1,4 @@
+import { checkBotId } from 'botid/server';
 import { NextResponse } from 'next/server';
 import { fileWish, getToys } from '@/lib/board';
 import { errorText } from '@/lib/errors';
@@ -17,6 +18,10 @@ async function wishTimes(): Promise<number[]> {
 }
 
 export async function POST(req: Request) {
+  // Scripts and bots get no wishes; only the dashboard's own form passes the BotID challenge.
+  const { isBot } = await checkBotId();
+  if (isBot) return NextResponse.json({ errors: ['Wishes can only be made from the workshop page.'] }, { status: 403 });
+
   let body: unknown;
   try {
     body = await req.json();
