@@ -40,9 +40,10 @@ Game time runs in fixed updates of 1/60 s ("steps"), independent of the display 
 - `speed` (px/s) starts at 220 and rises slowly while playing. `distance` is the px scrolled this run.
 - Touching a present adds 10 to `score` and removes it from `presents`.
 - `R` (on `'playing'` or `'gameover'`) restarts: a fresh run with the same seed, already `'playing'`, `tick` and `score` back to 0.
+- `Esc` (on `'playing'`) pauses: `paused` becomes `true`, `ui.overlay` becomes `'pause'`, and `ui.buttons` becomes `['Resume', 'Restart']`. Pressing `Esc` again resumes.
 - Canvas is 960x540 in game units; `roofs[].x`, `presents[].x/y` and `player.x/y` use those units. A roof's top is at `540 - height`.
 
-Important `GameState` fields: `tick`, `status`, `paused`, `score`, `speed`, `distance`, `elapsedMs`, `seed`, `rngState`, `player { x, y, vy, cooldownMs }`, `roofs[] { id, x, width, height, chimney }`, `presents[] { id, x, y }`, `settings { reducedMotion }`, `fx`. See `src/game/state.ts` for the full type.
+Important `GameState` fields: `tick`, `status`, `paused`, `score`, `speed`, `distance`, `elapsedMs`, `seed`, `rngState`, `player { x, y, vy, cooldownMs }`, `roofs[] { id, x, width, height, chimney }`, `presents[] { id, x, y }`, `settings { reducedMotion }`, `fx`, `ui { overlay, buttons[] }`. See `src/game/state.ts` for the full type.
 
 ## Playwright example
 

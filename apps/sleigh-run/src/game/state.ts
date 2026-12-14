@@ -46,6 +46,14 @@ export interface Settings {
 /** Visual effect state. Empty in the base game. */
 export type Fx = Record<string, never>;
 
+/** UI overlay state. */
+export interface Ui {
+  /** The active overlay, or null if none. */
+  overlay: 'pause' | null;
+  /** Buttons visible in the current overlay. */
+  buttons: string[];
+}
+
 /**
  * The whole game state. Plain JSON only: no class instances, no functions,
  * no Map/Set, so window.__game.state() can deep-copy it with JSON.
@@ -73,6 +81,7 @@ export interface GameState {
   presents: Present[];
   settings: Settings;
   fx: Fx;
+  ui: Ui;
 }
 
 export function createInitialState(seed: number): GameState {
@@ -93,6 +102,7 @@ export function createInitialState(seed: number): GameState {
     presents: [],
     settings: { reducedMotion: false },
     fx: {},
+    ui: { overlay: null, buttons: [] },
   };
   return fillWorld(base);
 }

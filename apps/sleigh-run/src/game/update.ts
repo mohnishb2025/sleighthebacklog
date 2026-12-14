@@ -30,6 +30,13 @@ export function update(state: GameState, input: StepInput, dt: number): GameStat
     next = { ...next, paused: !next.paused };
   }
 
+  // Update UI state to reflect pause overlay
+  if (next.paused && next.status === 'playing') {
+    next = { ...next, ui: { overlay: 'pause', buttons: ['Resume', 'Restart'] } };
+  } else {
+    next = { ...next, ui: { overlay: null, buttons: [] } };
+  }
+
   if (next.status !== 'playing' || next.paused) return next;
 
   next = movement(next, input, dt);

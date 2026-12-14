@@ -33,6 +33,8 @@ describe('pause menu', () => {
 
     expect(paused.status).toBe('playing');
     expect(paused.paused).toBe(true);
+    expect(paused.ui.overlay).toBe('pause');
+    expect(paused.ui.buttons).toEqual(['Resume', 'Restart']);
     // Gravity did not act on the step that paused.
     expect(paused.player.y).toBe(start.player.y);
     expect(paused.player.vy).toBe(start.player.vy);
@@ -40,6 +42,8 @@ describe('pause menu', () => {
     // Further steps (even with flap held) do not move the world while paused.
     const stillPaused = stepN(paused, 20, pressing('flap'));
     expect(stillPaused.paused).toBe(true);
+    expect(stillPaused.ui.overlay).toBe('pause');
+    expect(stillPaused.ui.buttons).toEqual(['Resume', 'Restart']);
     expect(stillPaused.player.y).toBe(start.player.y);
     expect(stillPaused.distance).toBe(start.distance);
   });
@@ -56,10 +60,13 @@ describe('pause menu', () => {
     const start = stepN(playing(1), 10);
     const paused = step(start, pressing('pause'));
     expect(paused.paused).toBe(true);
+    expect(paused.ui.overlay).toBe('pause');
 
     const resumed = step(paused, pressing('pause'));
     expect(resumed.paused).toBe(false);
     expect(resumed.status).toBe('playing');
+    expect(resumed.ui.overlay).toBe(null);
+    expect(resumed.ui.buttons).toEqual([]);
     // Resuming runs gameplay again the same step.
     expect(resumed.player.y).toBeGreaterThan(paused.player.y);
 
@@ -70,9 +77,12 @@ describe('pause menu', () => {
   it('R still restarts while paused', () => {
     const paused = step(stepN(playing(5), 10), pressing('pause'));
     expect(paused.paused).toBe(true);
+    expect(paused.ui.overlay).toBe('pause');
     const restarted = step(paused, pressing('restart'));
     expect(restarted.status).toBe('playing');
     expect(restarted.paused).toBe(false);
+    expect(restarted.ui.overlay).toBe(null);
+    expect(restarted.ui.buttons).toEqual([]);
     expect(restarted.tick).toBe(0);
   });
 });
