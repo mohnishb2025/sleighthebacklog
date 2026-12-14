@@ -293,12 +293,11 @@ head-elf/            orchestrator CLI: market, pipeline, Board/GitHub/git wrappe
   elves.json         the three elves: name, Board profile, droid model, tagline
 krampus/             playtester CLI: author (droid), runner (Playwright), verdicts, GIFs
 .factory/droids/     krampus.md: the Krampus droid's standing rules
-daemons/             container image + start script for running the loops on Vercel Daemons
+cloud/               Vercel Daemons setup: vercel.json, container image, start script
 scripts/gateway.ps1  Windows launcher: loads AI_GATEWAY_API_KEY and runs a loop
 docs/                spec notes, Board spike results, phase prompts, submission
 AGENTS.md            rules every droid follows in this repo
 SPEC.md              the full product spec
-vercel.json          Daemons config (used only by the night-workshop-daemons project)
 ```
 
 ---
@@ -488,9 +487,21 @@ Shared: `AI_GATEWAY_API_KEY` (droid custom models), and the logins of the `verce
 
 The loops can run on [Vercel Daemons](https://vercel.com/docs/daemons) (Public Beta) instead of a laptop. A daemon is an always-on container that runs one loop and pulls its own work, which matches Head Elf and Krampus.
 
-- `daemons/Dockerfile` builds one image from the Playwright 1.66 base with git, gh, pnpm, the Vercel CLI and droid. `daemons/factory-settings.json` holds the droid models; the key itself comes from an env var.
-- `daemons/start.sh <head-elf|krampus>` clones `main`, installs, and runs that loop. If a secret is missing it logs which one and waits instead of crash-looping.
-- `vercel.json` at the repo root declares the `head-elf` and `krampus` daemons (one 4 GiB instance each in `iad1`). It is used only by the `night-workshop-daemons` Vercel project, whose root directory is the repo root. Its `ignoreCommand` rebuilds only when loop or daemon code changes, not when a toy ships.
+Everything for the daemons lives in `cloud/`:
+
+- `cloud/daemons/Dockerfile` builds one image from the Playwright 1.66 base with git, gh, pnpm, the Vercel CLI and droid. `cloud/daemons/factory-settings.json` holds the droid models; the key itself comes from an env var.
+- `cloud/daemons/start.sh <head-elf|krampus>` clones `main`, installs, and runs that loop. If a secret is missing it logs which one and waits instead of crash-looping.
+- `cloud/vercel.json` declares the `head-elf` and `krampus` daemons, one 4 GiB instance each in `iad1`.
+
+**Keep `vercel.json` out of the repo root.** Vercel applies a repo-root `vercel.json` to every project built from this repo, including `sleigh-run` and `night-workshop`. That's why the daemon config lives in `cloud/`.
+
+The `night-workshop-daemons` project is not connected to git. Deploy it from `cloud/`:
+
+```bash
+VERCEL_ORG_ID=<team id> VERCEL_PROJECT_ID=<night-workshop-daemons project id> vercel deploy --prod --cwd cloud
+```
+
+The daemons clone `main` every time they start. To pick up new loop code, merge it to `main`, then restart the instances (`vercel daemons instances restart`) or redeploy.
 
 Production environment variables the daemons need:
 
@@ -498,14 +509,14 @@ Production environment variables the daemons need:
 | --- | --- |
 | `AI_GATEWAY_API_KEY` | droid models |
 | `FACTORY_API_KEY` | droid headless auth |
-| `GH_TOKEN` | Fine-grained token for this repo only: Contents read/write, Pull requests read/write, Deployments read |
+| `GH_TOKEN` | Fine-grained token for this repo only: Contents read/write, Pull requests read/write, Issues read/write (PR labels), Deployments read |
 | `VERCEL_TOKEN` | Scoped to the team; used by `vercel board` |
 | `VERCEL_AUTOMATION_BYPASS_SECRET` | Krampus only |
 
 Test the image locally:
 
 ```bash
-docker build -t night-workshop-daemons daemons/
+docker build -t night-workshop-daemons cloud/daemons/
 docker run --rm --env-file daemons.env night-workshop-daemons sh /app/start.sh krampus
 ```
 
@@ -523,6 +534,9 @@ Don't run the laptop loops and the daemons at the same time. Claims are atomic, 
 | A PASS that never merges | The PR conflicts with `main`. Krampus now sends it back. Head Elf merges `main` into the branch and the elf resolves the conflicts. |
 | Ctrl-C stopped an elf mid-build | Expected: the loop aborts the current droid and releases the claim, and the task becomes ready again. To stop after the current toy instead, wait until the loop is idle. |
 | Dashboard hangs on first load locally | Start it with stdin closed (`$null \| pnpm --filter workshop dev`). |
+| Every game preview shows **Canceled** | A `vercel.json` at the repo root applies to all projects. Keep project config in each project's own folder (the daemons' is in `cloud/`). |
+| Krampus BLOCKED: "the build thread has no preview URL" | Head Elf found no preview for the commit within 8 minutes, so the build finished without one. Krampus fails that playtest; fix the preview and resume the toy with `pnpm head-elf wish --resume-from <buildTaskId> ...`. |
+| `HTTP 403: Resource not accessible by personal access token` in the cloud | `GH_TOKEN` is missing a permission. It needs Contents, Pull requests and Issues read/write, plus Deployments read. |
 | Droid returns 402 | Factory usage limit. Use the AI Gateway models (`scripts/gateway.ps1`, or `AI_GATEWAY_API_KEY` + `vercel setup gateway --agent droid`). |
 
 ---
