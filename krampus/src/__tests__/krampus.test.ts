@@ -19,7 +19,7 @@ import {
 } from '../verdict.ts';
 
 function msg(id: string, labels: Record<string, string>, text: string): BoardMessage {
-  return { id, channel: null, text, thread: 't', re: 't', labels, by: { actor: null, profile: null }, task: null };
+  return { id, channel: null, text, thread: 't', re: 't', labels, by: { actor: null, profile: null }, task: null, createdAt: null };
 }
 
 const fence = (v: unknown) => `\`\`\`json\n${JSON.stringify(v)}\n\`\`\``;

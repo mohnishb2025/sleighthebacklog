@@ -39,14 +39,25 @@ export function normalizeAssertions(raw: unknown): Assertion[] {
   });
 }
 
-/** PASS only when there is at least one assertion, all pass, and the console stayed clean. */
-export function computeVerdict(assertions: Assertion[], consoleErrors: string[]): 'PASS' | 'BROKEN' {
-  return assertions.length > 0 && assertions.every((a) => a.pass) && consoleErrors.length === 0 ? 'PASS' : 'BROKEN';
+/** Hostile probes ("Hostile: ...") report risks; only acceptance-criteria assertions and console errors block. */
+export function isHostile(a: Assertion): boolean {
+  return /^hostile\b/i.test(a.name.trim());
 }
 
-/** The reason a BROKEN verdict gives first: a failed assertion, else a console error, else the empty playtest. */
+/** PASS when at least one blocking assertion exists, every blocking assertion passes, and the console stayed clean. */
+export function computeVerdict(assertions: Assertion[], consoleErrors: string[]): 'PASS' | 'BROKEN' {
+  const blocking = assertions.filter((a) => !isHostile(a));
+  return blocking.length > 0 && blocking.every((a) => a.pass) && consoleErrors.length === 0 ? 'PASS' : 'BROKEN';
+}
+
+/** Failed hostile probes, reported as warnings on a PASS. */
+export function hostileWarnings(assertions: Assertion[]): Assertion[] {
+  return assertions.filter((a) => isHostile(a) && !a.pass);
+}
+
+/** The reason a BROKEN verdict gives first: a failed blocking assertion, else a console error, else the empty playtest. */
 export function firstFailure(v: Pick<Verdict, 'assertions' | 'consoleErrors'>): string {
-  const failed = v.assertions.find((a) => !a.pass);
+  const failed = v.assertions.find((a) => !a.pass && !isHostile(a)) ?? v.assertions.find((a) => !a.pass);
   if (failed) return oneLine(failed.detail ? `${failed.name} (${failed.detail})` : failed.name, 240);
   if (v.consoleErrors[0]) return oneLine(`console error: ${v.consoleErrors[0]}`, 240);
   if (v.assertions.length === 0) return 'the playtest made no assertions';
@@ -54,7 +65,10 @@ export function firstFailure(v: Pick<Verdict, 'assertions' | 'consoleErrors'>): 
 }
 
 export function verdictHeadline(v: Pick<Verdict, 'verdict' | 'assertions' | 'consoleErrors' | 'reason'>): string {
-  if (v.verdict === 'PASS') return 'Krampus: PASS';
+  if (v.verdict === 'PASS') {
+    const warnings = hostileWarnings(v.assertions).length;
+    return warnings > 0 ? `Krampus: PASS (${warnings} hostile warning${warnings === 1 ? '' : 's'})` : 'Krampus: PASS';
+  }
   if (v.verdict === 'BLOCKED') return `Krampus: BLOCKED - ${oneLine(v.reason ?? 'unknown reason', 240)}`;
   return `Krampus: BROKEN - ${firstFailure(v)}`;
 }

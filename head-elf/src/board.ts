@@ -243,6 +243,9 @@ export function isTransientBoardError(err: unknown): boolean {
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+/** Claims are never retried, so they get a long single try (see `Board.call`). */
+const CLAIM_TIMEOUT_MS = 180_000;
+
 export class Board {
   private readonly runner: BoardRunner;
   private readonly timeoutMs: number;
@@ -256,8 +259,13 @@ export class Board {
     this.retryDelaysMs = options.retryDelaysMs ?? [3_000, 8_000];
   }
 
-  /** Runs one CLI call, retrying timeouts and network errors (one try per entry in `retryDelaysMs`, plus the first). */
-  private async call(args: string[], opts: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<unknown> {
+  /**
+   * Runs one CLI call, retrying timeouts and network errors (one try per entry in `retryDelaysMs`, plus the first).
+   * Claims pass `noRetry`: the CLI stores the claim's token locally, so a claim call cut off by a timeout leaves a
+   * claim on Board that no later call can complete. Claims get one long try instead.
+   */
+  private async call(args: string[], opts: { timeoutMs?: number; signal?: AbortSignal; noRetry?: boolean } = {}): Promise<unknown> {
+    if (opts.noRetry) return this.callOnce(args, { ...opts, timeoutMs: Math.max(opts.timeoutMs ?? this.timeoutMs, CLAIM_TIMEOUT_MS) });
     for (let attempt = 0; ; attempt++) {
       try {
         return await this.callOnce(args, opts);
@@ -276,8 +284,8 @@ export class Board {
     return parseBoardOutput(res);
   }
 
-  private async callMessage(args: string[]): Promise<BoardMessage> {
-    const payload = await this.call(args);
+  private async callMessage(args: string[], opts: { noRetry?: boolean } = {}): Promise<BoardMessage> {
+    const payload = await this.call(args, opts);
     const message = findMessage(payload);
     if (!message) throw new BoardError('invalid_json', `No message in Board output for: ${args.slice(0, 2).join(' ')}`);
     return message;
@@ -303,7 +311,7 @@ export class Board {
 
   claim(id: string, opts: ProfileOption & { lease?: string }): Promise<BoardMessage> {
     const lease = opts.lease ?? this.lease;
-    return this.callMessage(['tasks', 'claim', id, ...Board.as(opts), ...(lease ? ['--lease', lease] : [])]);
+    return this.callMessage(['tasks', 'claim', id, ...Board.as(opts), ...(lease ? ['--lease', lease] : [])], { noRetry: true });
   }
 
   /** Claims the oldest ready task, or returns null when none is ready. */
@@ -322,7 +330,7 @@ export class Board {
     ];
     const timeoutMs = this.timeoutMs + (opts.wait ? parseDurationMs(opts.wait) : 0);
     try {
-      const payload = await this.call(args, { timeoutMs, signal: opts.signal });
+      const payload = await this.call(args, { timeoutMs, signal: opts.signal, noRetry: true });
       return findMessage(payload);
     } catch (err) {
       if (err instanceof BoardError && NOTHING_READY.test(err.reason)) return null;

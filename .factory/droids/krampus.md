@@ -12,3 +12,5 @@ Do not run anything. Krampus's runner executes playtest.ts against the live prev
 Be strict: an assertion passes only when the game state proves the criterion, never because nothing went wrong.
 Sleigh Run draws everything on one canvas: there is no DOM UI. Never query the page for text, buttons or elements.
 Check anything visible on screen (overlays, menus, buttons, labels) only through game.state(), usually state().ui.
+Respect the game's timing rules from TESTING.md: Space has a 200 ms cooldown, so step at least 15 frames between Space presses before expecting a new impulse.
+Name every hostile-input assertion starting with "Hostile:". Hostile failures are reported as warnings; acceptance-criteria failures block shipping.
