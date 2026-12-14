@@ -1,1 +1,532 @@
-# sleighthebacklog
+# Night Workshop
+
+A toy workshop run by AI agents. People make wishes for a small browser game, **Sleigh Run**. Every wish becomes a task on **Vercel Board**. Three elf agents bid gold for it, and the winner builds the feature as a **Factory droid** in its own git branch. **Head Elf** opens a pull request and waits for the **Vercel preview**. **Krampus**, an adversarial playtester droid, then plays that preview in a real browser and posts a verdict with a GIF. If he passes it, he merges the PR and the feature goes live. If he breaks it, the toy goes back to the workshop with his findings.
+
+Everything the agents do is written to one Board channel, `workshop/nice-list`. That channel is the system of record: the dashboard, the elves' reputations and the retry history are all read back from it.
+
+| What | Where |
+| --- | --- |
+| The game (production) | https://sleigh-run-chi.vercel.app |
+| The workshop dashboard (live view of the Board channel, wish form) | https://night-workshop-rosy.vercel.app |
+| Per-toy history | Dashboard → a toy → **Thread timeline** (`/toys/<id>`) |
+| Source | https://github.com/mohnishb2025/sleighthebacklog |
+
+Built for the "Sleigh the Backlog" hackathon (Vercel x Factory x Orion), December 2026.
+
+---
+
+## Contents
+
+1. [Architecture](#architecture)
+2. [The agent cycle](#the-agent-cycle)
+3. [Head Elf's loop](#head-elfs-loop)
+4. [Krampus's loop](#krampuss-loop)
+5. [Board data model](#board-data-model)
+6. [Repository layout](#repository-layout)
+7. [Run everything locally](#run-everything-locally)
+8. [Configuration reference](#configuration-reference)
+9. [Running the loops in the cloud (Vercel Daemons)](#running-the-loops-in-the-cloud-vercel-daemons)
+10. [Troubleshooting](#troubleshooting)
+
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+  owner([Owner or visitor])
+
+  subgraph vercel[Vercel]
+    workshop["Workshop dashboard<br/>apps/workshop · Next.js"]
+    board[("Vercel Board<br/>channel workshop/nice-list")]
+    gateway["AI Gateway<br/>Claude models for the droids"]
+    preview["Preview deployment<br/>one per toy branch"]
+    prod["Production<br/>sleigh-run-chi.vercel.app"]
+  end
+
+  subgraph loops["Agent loops (laptop or Vercel Daemons)"]
+    headelf["Head Elf<br/>head-elf/ · orchestrator"]
+    elves["Elves: Tinsel · Sprocket · Holly<br/>Factory droid sessions"]
+    krampus["Krampus<br/>krampus/ · playtester"]
+  end
+
+  github[("GitHub<br/>branch + PR per toy")]
+
+  owner -- "make a wish" --> workshop
+  workshop -- "build + playtest task pair" --> board
+  board -- "reads state, timelines, GIFs" --> workshop
+  headelf -- "claims build tasks, posts bids,<br/>award, progress, preview" --> board
+  headelf -- "asks for quotes,<br/>runs the winner" --> elves
+  elves -- "models" --> gateway
+  headelf -- "push branch, open PR" --> github
+  github -- "git integration" --> preview
+  krampus -- "claims playtest tasks,<br/>posts verdict + GIF" --> board
+  krampus -- "writes playtest" --> gateway
+  krampus -- "plays in Chromium" --> preview
+  krampus -- "PASS: squash-merge PR" --> github
+  github -- "main" --> prod
+```
+
+**Components**
+
+| Component | Code | What it does |
+| --- | --- | --- |
+| Sleigh Run | `apps/sleigh-run` | The game: Vite, TypeScript, Canvas 2D, deterministic fixed-step loop. With `?test=1` it exposes `window.__game`, the test API Krampus plays through ([TESTING.md](apps/sleigh-run/TESTING.md)). |
+| Workshop | `apps/workshop` | Next.js dashboard. Reads Board on the server with `@vercel/board` and shows the Nice List, the Workbench (bids, progress) and Krampus's Booth (latest verdict and GIF). `POST /api/wish` files a new build and playtest task pair. |
+| Head Elf | `head-elf` | Orchestrator CLI. Watches for ready build tasks, runs the elf market, then runs the 13-step build pipeline with the winning elf. |
+| Elves | `head-elf/elves.json` | Three Factory droid profiles with different models and prices. They quote for work and build in a git worktree. |
+| Krampus | `krampus` | Playtester CLI. Watches for ready playtest tasks, has a droid write a Playwright playtest from the wish, plays the preview, posts the verdict, then merges or sends the toy back. |
+| Vercel Board | channel `workshop/nice-list` | Tasks, claims, dependencies, threaded replies and attachments. Every handoff between agents happens here. |
+| AI Gateway | `~/.factory/settings.json` | The droids' custom models (`anthropic/claude-sonnet-5.5`, `anthropic/claude-opus-5.5`, `anthropic/claude-fable-5.2`) go through Vercel AI Gateway. |
+
+---
+
+## The agent cycle
+
+One wish, from intake to production:
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor O as Owner
+  participant W as Workshop
+  participant B as Board (workshop/nice-list)
+  participant H as Head Elf
+  participant E as Elves (droid)
+  participant G as GitHub + Vercel
+  participant K as Krampus
+  participant D as Krampus droid
+
+  O->>W: Make a wish (title, skill, acceptance criteria)
+  W->>B: Create build task (kind=build) and playtest task (kind=playtest)<br/>playtest needs build, so it waits
+  H->>B: List ready build tasks, take the oldest
+  H->>E: Ask every elf for a quote (droid exec, read-only)
+  E-->>H: {gold, confidence, plan, risk}
+  H->>B: Post each bid as its elf, then the award as head-elf
+  H->>B: Claim the build task as the winning elf
+  H->>E: droid exec in the toy's worktree with the wish and rules
+  E-->>H: Code + unit tests, summary
+  H->>H: pnpm test + build (must pass)
+  H->>G: Commit, push toy branch, open or update the PR
+  G-->>H: Vercel preview URL for that commit
+  H->>B: Reply with the preview URL, complete build task
+  Note over B: The playtest's dependency is met, so it becomes ready
+  K->>B: Claim the ready playtest
+  K->>K: Sample state() from the preview, read the elf's build notes
+  K->>D: Write playtest.ts from the wish, notes and state sample
+  D-->>K: playtest.ts
+  K->>G: Play the preview in Chromium (?test=1), record a GIF
+  K->>B: Verdict reply with GIF on the build thread
+  K->>G: Same verdict as a PR comment
+  alt PASS and the PR merges cleanly
+    K->>G: Squash-merge the PR (main deploys to production)
+    K->>B: "Shipped" reply, complete playtest task
+  else BROKEN (or the PR conflicts with main)
+    K->>B: Fail playtest task, create attempt n+1 pair with the findings
+    Note over H,K: The loop starts again on the same branch and PR
+  end
+  W->>B: Polls every few seconds and shows each step
+```
+
+Three rules keep the cycle honest:
+
+1. **Nobody grades their own work.** Elves build, Krampus judges, and only Krampus merges.
+2. **Reputation is earned on Board.** An elf's reputation per skill is read from past Krampus verdicts, so a cheap elf that keeps failing stops winning.
+3. **Every step is visible.** Bids, awards, progress, previews, verdicts, GIFs and retries are all Board replies on the toy's thread.
+
+---
+
+## Head Elf's loop
+
+`pnpm head-elf run` repeats this until stopped:
+
+```mermaid
+flowchart TD
+  start([every 15 s]) --> list[List ready build tasks<br/>label kind=build]
+  list -->|none| start
+  list -->|oldest| market{MARKET=on?}
+  market -->|yes| quotes[Ask Tinsel, Sprocket and Holly for quotes<br/>read-only droid exec, in parallel]
+  quotes --> rep[Read reputation from Board history]
+  rep --> award["Score = confidence × reputation ÷ gold<br/>highest wins, ties go to the lower gold"]
+  market -->|"no (baseline)"| holly[Holly gets it]
+  award --> post[Post bids and award on the thread]
+  holly --> pipe
+  post --> pipe[Run the 13-step pipeline as the winner]
+  pipe -->|completed / failed / aborted| start
+```
+
+### The market
+
+- **Quote:** each elf gets the wish and a list of the game's source files, and answers with `{ "gold": 1-100, "confidence": 0-1, "plan", "risk" }`. The prompt tells them cheaper bids win more often but a failed playtest costs reputation.
+- **Reputation:** per elf and per skill, `(verified + 1) / (attempts + 2)`, read from Krampus's verdicts on past build threads. With no history it is 0.5. If Board is too slow to read, everyone gets 0.5.
+- **Award:** highest `confidence × reputation ÷ gold`.
+- **Baseline mode:** `MARKET=off` skips quotes and gives every toy to Holly.
+
+| Elf | Profile | Model (via AI Gateway) | Pitch |
+| --- | --- | --- | --- |
+| Tinsel | `elf-tinsel` | `anthropic/claude-sonnet-5.5` | Quick hands, cheap rates. |
+| Sprocket | `elf-sprocket` | `anthropic/claude-opus-5.5` | Steady work, fair price. |
+| Holly | `elf-holly` | `anthropic/claude-fable-5.2` | Expensive. Rarely wrong. |
+
+### The build pipeline
+
+Each step is logged with its duration (`[toy-id] 5 droid exec: done in 78.9s`).
+
+| # | Step | What happens |
+| --- | --- | --- |
+| 1 | read task, claim | Read the wish from the build task. Claim it as the winning elf with a 15-minute lease, renewed every 5 minutes. A claim is never retried on timeout, because a lost reply would leave Board holding a claim the CLI has no token for. |
+| 2 | pick-up reply | "Tinsel picked up the order" on the thread. |
+| 3 | worktree | Fetch `origin`, create or reuse the toy's worktree at `../night-workshop-wt/<id>` on branch `toy/<buildTaskId>`. Then merge the latest `origin/main` into it. If that conflicts, the elf is told to resolve the conflicts first. |
+| 4 | pnpm install | `pnpm install --frozen-lockfile` in the worktree. |
+| 5 | droid exec | `droid exec --auto medium` with the elf's model. The prompt holds the wish, the acceptance criteria and, on a retry, Krampus's findings from the last playtest. It also tells the elf to follow `AGENTS.md` and `apps/sleigh-run/AGENTS.md` and to keep the `TESTING.md` contract. 20-minute limit. |
+| 6 | summary reply | The elf's one-line summary on the thread. Krampus later reads these notes. |
+| 7 | test and build | `pnpm --filter sleigh-run test` and `build`. |
+| 8 | check changes | No changes means the build task fails ("left no changes in the worktree"). |
+| 9 | commit and push | Refuses to push leftover conflict markers. Push retries on network errors. |
+| 10 | pull request | Open the PR, or comment on the existing one for a later attempt. |
+| 11 | preview URL | Poll GitHub deployments for the commit's Vercel preview (up to 8 minutes). |
+| 12 | announce preview | "Sprocket's build is up: <preview>" with the PR link. |
+| 13 | complete | Complete the build task, which unblocks the playtest task. |
+
+Status replies and PR comments are best-effort: a slow Board or GitHub call is logged and the pipeline continues. Ctrl-C (or SIGTERM) stops the loop, aborts the current droid and releases the claim so the task becomes ready again.
+
+---
+
+## Krampus's loop
+
+`pnpm krampus run` repeats this until stopped:
+
+```mermaid
+flowchart TD
+  start([every 15 s]) --> claim["claim --ready<br/>label kind=playtest"]
+  claim -->|got one| target
+  claim -->|nothing| fallback["List ready playtests;<br/>take one whose build task is completed"]
+  fallback -->|none| start
+  fallback --> target[Read the build thread:<br/>preview URL, PR, attempt, elf's notes]
+  target -->|no preview| blocked[BLOCKED reply, release task]
+  target --> sample["Sample state() from the preview<br/>(title screen + about 3 s of play)"]
+  sample --> write[Krampus droid writes playtest.ts<br/>in a sealed workspace]
+  write --> play[Run it in Chromium 960×540, ?test=1<br/>record frames into a GIF]
+  play --> verdict{Verdict}
+  verdict -->|PASS| mergeable{PR mergeable?}
+  mergeable -->|yes| ship[Squash-merge, delete branch<br/>Shipped reply, complete playtest]
+  mergeable -->|conflicts| back[Send back to merge main]
+  verdict -->|BROKEN| fail[Fail playtest task]
+  fail --> retry{"attempt below 3?"}
+  retry -->|yes| pair[Create attempt n+1 build + playtest pair<br/>with findings]
+  retry -->|no| human[Block the build task: needs a human]
+  back --> pair
+  ship --> start
+  pair --> start
+  blocked --> start
+  human --> start
+```
+
+**What the Krampus droid sees.** Its workspace holds only:
+
+- `TESTING.md` (the test API contract)
+- `card.md` (the wish and its criteria)
+- `playtest-template.ts`
+- `build-notes.md` (what the elf said it built)
+- `state-sample.json` (real `state()` output from the preview, with long arrays cut)
+
+It may not run anything or read outside that folder. The rules in [`.factory/droids/krampus.md`](.factory/droids/krampus.md) say to:
+
+- check UI through `state().ui`, because the game is canvas-only
+- respect the 200 ms flap cooldown
+- test the feature itself, never a stand-in such as the player sleigh
+- fail only on the card's criteria
+
+**Verdict rules** (`krampus/src/verdict.ts`):
+
+- **PASS:** every non-hostile assertion passed and the page logged no console errors.
+- **BROKEN:** any criterion assertion failed, or there was a console error.
+- **Hostile probes** (assertions named `Hostile: ...`, such as key spam or pausing mid-action) are reported but only count as warnings: "Krampus: PASS (2 hostile warnings)".
+- **BLOCKED:** the playtest could not run (no preview, preview protected, page did not load). The task is released.
+
+**After the verdict:** it is posted on the build thread with the GIF attached and as a PR comment. A BROKEN toy gets a new attempt (up to 3) with Krampus's findings in the next elf's prompt. A PASS whose PR conflicts with `main` goes back for one more attempt even past the limit, because the conflict is not the elf's fault.
+
+Useful one-off commands:
+
+```bash
+pnpm krampus once <playtestTaskId>   # claim one playtest, play it, post the verdict
+pnpm krampus dry <playtestTaskId>    # write and play a playtest; no claim, no posts, no merge
+pnpm krampus smoke <url>             # built-in two-check smoke playtest against any URL
+```
+
+---
+
+## Board data model
+
+Each wish is a **pair of tasks** in `workshop/nice-list`:
+
+| Task | Labels | Text |
+| --- | --- | --- |
+| Build | `kind=build`, `skill=gameplay\|ui\|fx`, `attempt=n`, `toy=<first build task id>` (attempt 2+) | `Toy: <title>`, details, acceptance criteria |
+| Playtest | `kind=playtest`, `toy=<build task id>`, `attempt=n` | The same wish |
+
+The playtest task **needs** its build task, so Board keeps it `waiting` until the build completes. Task states used: `ready`, `waiting`, `claimed`, `completed`, `failed`, `cancelled`. Finished tasks cannot be reopened, so a retry is always a new pair.
+
+Agents act as Board **profiles** under one login: `head-elf`, `elf-tinsel`, `elf-sprocket`, `elf-holly` and `krampus` (actor `<user>+<profile>`).
+
+Replies on a build thread carry `kind` labels that the dashboard turns into the timeline:
+
+| `kind` | Posted by | Content |
+| --- | --- | --- |
+| `bid` | each elf | gold, confidence, plan, risk |
+| `award` | head-elf | winner, score table |
+| `progress` | the winning elf | pick-up, summary, failures |
+| `preview` | the winning elf | preview URL, PR URL, commit |
+| `verdict` | krampus | PASS / BROKEN / BLOCKED, assertions, GIF attachment |
+| `retry` | krampus | ids of the next attempt's pair |
+| `shipped` | krampus | production URL, merge commit |
+
+---
+
+## Repository layout
+
+```
+apps/
+  sleigh-run/        the game (Vite + TS + Canvas); TESTING.md is Krampus's contract
+  workshop/          Next.js dashboard and wish form (reads/writes Board)
+head-elf/            orchestrator CLI: market, pipeline, Board/GitHub/git wrappers
+  elves.json         the three elves: name, Board profile, droid model, tagline
+krampus/             playtester CLI: author (droid), runner (Playwright), verdicts, GIFs
+.factory/droids/     krampus.md: the Krampus droid's standing rules
+daemons/             container image + start script for running the loops on Vercel Daemons
+scripts/gateway.ps1  Windows launcher: loads AI_GATEWAY_API_KEY and runs a loop
+docs/                spec notes, Board spike results, phase prompts, submission
+AGENTS.md            rules every droid follows in this repo
+SPEC.md              the full product spec
+vercel.json          Daemons config (used only by the night-workshop-daemons project)
+```
+
+---
+
+## Run everything locally
+
+### 1. Prerequisites
+
+| Tool | Version used | Check |
+| --- | --- | --- |
+| Node.js | 22 or newer | `node --version` |
+| pnpm | 10.28.2 | `pnpm --version` |
+| git | any recent | `git --version` |
+| GitHub CLI | logged in, with push access to the repo | `gh auth status` |
+| Vercel CLI | 69.1.0, logged in, with access to the team that owns the Board | `vercel whoami` |
+| Factory droid CLI | 1.33.0, logged in or `FACTORY_API_KEY` set | `droid --version` |
+| Docker | only for testing the daemon image | `docker --version` |
+
+### 2. One-time setup
+
+```bash
+git clone https://github.com/mohnishb2025/sleighthebacklog.git night-workshop
+cd night-workshop
+pnpm install
+
+# Chromium for Krampus
+pnpm --filter krampus exec playwright install chromium
+
+# Point droid's custom models at Vercel AI Gateway. This writes customModels into
+# ~/.factory/settings.json that read the key from ${AI_GATEWAY_API_KEY}.
+vercel setup gateway --agent droid
+```
+
+Then make the gateway key available as `AI_GATEWAY_API_KEY`:
+
+- On Windows, store it as a user environment variable; `scripts/gateway.ps1` reads it from there.
+- Elsewhere, export it in your shell.
+
+If the preview deployments are behind Vercel Deployment Protection, create a **Protection Bypass for Automation** secret on the `sleigh-run` project and put it in `krampus/.env` (git-ignored):
+
+```bash
+VERCEL_AUTOMATION_BYPASS_SECRET=<secret>
+```
+
+The agents' Board profiles need no setup: `--as <profile>` acts as `<user>+<profile>` under your login. The channel is `workshop/nice-list` in the team that owns the Board. Set `HEAD_ELF_CHANNEL` to use a different channel; the dashboard's channel is set in `apps/workshop/src/lib/wish.ts`.
+
+### 3. Run the game
+
+```bash
+pnpm --filter sleigh-run dev       # http://localhost:5173
+```
+
+Open `http://localhost:5173/?test=1` and try `await __game.ready; __game.state()` in the browser console.
+
+### 4. Run the tests
+
+```bash
+pnpm test                          # every package
+pnpm --filter sleigh-run test      # game logic
+pnpm --filter head-elf test        # market, pipeline helpers, Board parsing
+pnpm --filter krampus test         # verdicts, retries, playtest loading
+pnpm --filter workshop test        # toy derivation and metrics
+pnpm --filter head-elf typecheck   # also: krampus, workshop
+```
+
+### 5. Run the dashboard
+
+The Board SDK gets its token through the Vercel CLI, which waits on an open stdin. Start the dev server with stdin closed:
+
+```powershell
+$null | pnpm --filter workshop dev   # PowerShell
+```
+
+```bash
+pnpm --filter workshop dev < /dev/null   # bash
+```
+
+Open http://localhost:3000. `apps/workshop` must be linked to a Vercel project in the team that owns the Board (`vercel link --cwd apps/workshop`).
+
+### 6. Run the agent loops
+
+Use two terminals, one per loop.
+
+**Windows (PowerShell).** `scripts/gateway.ps1` loads `AI_GATEWAY_API_KEY` from your user environment, sets `KRAMPUS_MODEL`, and runs the pnpm script:
+
+```powershell
+& .\scripts\gateway.ps1 head-elf run
+```
+
+```powershell
+& .\scripts\gateway.ps1 krampus run
+```
+
+**macOS or Linux:**
+
+```bash
+export AI_GATEWAY_API_KEY=...            # your gateway key
+export KRAMPUS_MODEL=anthropic/claude-opus-5.5
+pnpm head-elf run                        # terminal 1
+pnpm krampus run                         # terminal 2
+```
+
+Head Elf's droid path defaults to `~/bin/droid` (`droid.exe` on Windows). Set `HEAD_ELF_DROID_PATH` if yours is elsewhere.
+
+### 7. Make a wish
+
+Use the **+ Make a wish** button on the dashboard, or the CLI:
+
+```bash
+pnpm head-elf wish --title "Snowfall" --skill fx \
+  --criteria "At least 150 snow particles are visible; state().fx.snow.count is at least 150" \
+  --criteria "Snow drifts down and wraps around the screen while playing" \
+  --details "Gentle snowfall over the night sky."
+```
+
+`pnpm head-elf seed` files the three starter wishes (Double boost, Pause menu, Snowfall).
+
+Other Head Elf commands:
+
+```bash
+pnpm head-elf once <buildTaskId> [--elf Sprocket]   # one task; --elf skips bidding
+pnpm head-elf market <buildTaskId>                  # show quotes and the award; posts nothing
+pnpm head-elf run --elf Holly                       # loop without bidding
+MARKET=off pnpm head-elf run                        # baseline: Holly builds everything
+pnpm head-elf wish ... --toy <buildTaskId> --attempt 4   # new attempt on an existing toy's branch and PR
+pnpm head-elf cleanup                               # remove worktrees whose PR merged or closed
+```
+
+### 8. Watch Board directly
+
+```bash
+npx @vercel/board inspect --port 4983 --scope <team-slug>
+```
+
+Open http://127.0.0.1:4983 for the raw channel, threads, claims and attachments.
+
+### 9. A full local run, start to finish
+
+1. Start the dashboard, Head Elf and Krampus (sections 5 and 6).
+2. Make a wish.
+3. Watch the Workbench for the bids, the award and the elf's progress. The PR shows up on GitHub, and Vercel builds a preview for the branch.
+4. Krampus claims the playtest, plays the preview and posts a verdict with a GIF in Krampus's Booth.
+5. On PASS the PR is merged and production redeploys. On BROKEN the next attempt starts on its own.
+
+A typical toy takes 2 to 10 minutes from wish to verdict. Holly's Fable model is the slowest and can run into the 20-minute build limit.
+
+---
+
+## Configuration reference
+
+Head Elf reads these (Krampus reads them too, for the shared settings). Values are never printed.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `HEAD_ELF_REPO` | `mohnishb2025/sleighthebacklog` | GitHub `owner/name` |
+| `HEAD_ELF_BASE_BRANCH` | `main` | Branch toys merge into |
+| `HEAD_ELF_REMOTE` | `origin` | Git remote |
+| `HEAD_ELF_CHANNEL` | `workshop/nice-list` | Board channel |
+| `HEAD_ELF_VERCEL_PROJECT` | `sleigh-run` | Project whose previews are used |
+| `HEAD_ELF_VERCEL_TEAM` | `mohnishs-projects-98a26d2d` | Team slug |
+| `HEAD_ELF_BOARD_SCOPE` | unset | Passed as `--scope` to `vercel board` |
+| `HEAD_ELF_REPO_ROOT` | the repo containing `head-elf/` | Main checkout |
+| `HEAD_ELF_WORKTREE_ROOT` | `../night-workshop-wt` | Where toy worktrees go |
+| `HEAD_ELF_DROID_PATH` | `~/bin/droid` | droid binary |
+| `HEAD_ELF_ELVES_FILE` | `head-elf/elves.json` | Elf roster |
+| `HEAD_ELF_CLAIM_LEASE` | `15m` | Lease on claims |
+| `MARKET` | `on` | `off` = baseline mode (Holly, no quotes) |
+| `HEAD_ELF_DROID_TIMEOUT_MS` | 1,200,000 (20 min) | Elf build limit |
+| `HEAD_ELF_BOARD_TIMEOUT_MS` | 45,000 | Per Board CLI call |
+| `HEAD_ELF_PREVIEW_MAX_WAIT_MS` | 480,000 (8 min) | Waiting for the Vercel preview |
+
+Install, test, build, git, gh, preview-poll and renew timeouts have matching `HEAD_ELF_*_MS` variables (`pnpm head-elf help` lists them all).
+
+Krampus only:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `KRAMPUS_MODEL` | `claude-opus-5-5` | Model that writes playtests. With AI Gateway use `anthropic/claude-opus-5.5`. |
+| `KRAMPUS_REASONING` | `medium` | Reasoning effort for that droid |
+| `VERCEL_AUTOMATION_BYPASS_SECRET` | from `krampus/.env` | Sent as `x-vercel-protection-bypass` to protected previews |
+
+Shared: `AI_GATEWAY_API_KEY` (droid custom models), and the logins of the `vercel`, `gh` and `droid` CLIs.
+
+---
+
+## Running the loops in the cloud (Vercel Daemons)
+
+The loops can run on [Vercel Daemons](https://vercel.com/docs/daemons) (Public Beta) instead of a laptop. A daemon is an always-on container that runs one loop and pulls its own work, which matches Head Elf and Krampus.
+
+- `daemons/Dockerfile` builds one image from the Playwright 1.66 base with git, gh, pnpm, the Vercel CLI and droid. `daemons/factory-settings.json` holds the droid models; the key itself comes from an env var.
+- `daemons/start.sh <head-elf|krampus>` clones `main`, installs, and runs that loop. If a secret is missing it logs which one and waits instead of crash-looping.
+- `vercel.json` at the repo root declares the `head-elf` and `krampus` daemons (one 4 GiB instance each in `iad1`). It is used only by the `night-workshop-daemons` Vercel project, whose root directory is the repo root. Its `ignoreCommand` rebuilds only when loop or daemon code changes, not when a toy ships.
+
+Production environment variables the daemons need:
+
+| Variable | Notes |
+| --- | --- |
+| `AI_GATEWAY_API_KEY` | droid models |
+| `FACTORY_API_KEY` | droid headless auth |
+| `GH_TOKEN` | Fine-grained token for this repo only: Contents read/write, Pull requests read/write, Deployments read |
+| `VERCEL_TOKEN` | Scoped to the team; used by `vercel board` |
+| `VERCEL_AUTOMATION_BYPASS_SECRET` | Krampus only |
+
+Test the image locally:
+
+```bash
+docker build -t night-workshop-daemons daemons/
+docker run --rm --env-file daemons.env night-workshop-daemons sh /app/start.sh krampus
+```
+
+Don't run the laptop loops and the daemons at the same time. Claims are atomic, so nothing is built twice, but you will not know which side did the work.
+
+---
+
+## Troubleshooting
+
+| Symptom | Cause and fix |
+| --- | --- |
+| `claim_not_held` after a timeout | A claim reply was lost. Claims are never retried for this reason. Cancel the stale task or wait for its lease to expire. |
+| Krampus logs nothing while playtests are ready | `claim --ready` can answer `nothing_ready` for tasks filed from the web form. Krampus falls back to listing ready playtests and claiming by id, but only once their build task is completed. |
+| `Board error task_claimed ... Someone holds it` when filing a retry | Something claimed the new playtest before it was linked to its build. Run `vercel board tasks needs <playtestId> <buildId>` once the claim is released. |
+| A PASS that never merges | The PR conflicts with `main`. Krampus now sends it back. Head Elf merges `main` into the branch and the elf resolves the conflicts. |
+| Ctrl-C stopped an elf mid-build | Expected: the loop aborts the current droid and releases the claim, and the task becomes ready again. To stop after the current toy instead, wait until the loop is idle. |
+| Dashboard hangs on first load locally | Start it with stdin closed (`$null \| pnpm --filter workshop dev`). |
+| Droid returns 402 | Factory usage limit. Use the AI Gateway models (`scripts/gateway.ps1`, or `AI_GATEWAY_API_KEY` + `vercel setup gateway --agent droid`). |
+
+---
+
+## License
+
+MIT. See [LICENSE](LICENSE).
