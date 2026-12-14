@@ -23,9 +23,11 @@ export const MAX_SPEED = 460;
 /** Presents are squares of this size, centred on present.x / present.y. */
 export const PRESENT_SIZE = 24;
 
-/** Christmas tree planted on a roof. */
+/** Christmas trees stand on the ground in the gaps between roofs. */
 export const TREE_WIDTH = 52;
 export const TREE_HEIGHT = 80;
+/** The ground line: the bottom of the canvas, visible in the gaps between roofs. */
+export const GROUND_Y = HEIGHT;
 
 export const PALETTE = {
   night: '#0B1026',

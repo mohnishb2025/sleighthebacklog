@@ -1,4 +1,4 @@
-import { BASE_SPEED, PALETTE, PLAYER_START_Y, PLAYER_X, TREE_HEIGHT, TREE_WIDTH } from './constants';
+import { BASE_SPEED, GROUND_Y, PLAYER_START_Y, PLAYER_X } from './constants';
 import { seedToRngState } from './rng';
 import { fillWorld } from './systems/spawn';
 
@@ -21,15 +21,22 @@ export interface Chimney {
   height: number;
 }
 
-/** A Christmas tree planted on a roof; its base sits on the roof top (HEIGHT - roof.height). */
+/** A Christmas tree planted on the ground in a gap between two roofs. Visual only, no collision. */
 export interface Tree {
-  /** Distance from the roof's left edge to the tree's left edge. */
-  offset: number;
+  id: number;
+  /** Left edge, canvas px. Scrolls with the world. */
+  x: number;
+  /** Top of the tip, canvas px (y + height === baseY). */
+  y: number;
   width: number;
   /** Trunk base to tip, px. */
   height: number;
+  /** Bottom of the trunk, canvas px. Always equals groundY. */
+  baseY: number;
   /** Foliage colour, a green. */
   color: string;
+  /** True when the trunk base rests on the ground (baseY === groundY). */
+  planted: boolean;
 }
 
 export interface Roof {
@@ -41,8 +48,6 @@ export interface Roof {
   height: number;
   /** Visual only for now. */
   chimney: Chimney | null;
-  /** Christmas tree standing on this roof, or null. */
-  tree: Tree | null;
 }
 
 export interface Present {
@@ -89,9 +94,13 @@ export interface GameState {
   rngState: number;
   /** Next id for spawned roofs and presents. */
   nextId: number;
+  /** y of the ground line (the canvas bottom), where trees are planted. */
+  groundY: number;
   player: Player;
   roofs: Roof[];
   presents: Present[];
+  /** Christmas trees on the ground, one in each gap between roofs. */
+  trees: Tree[];
   settings: Settings;
   fx: Fx;
   ui: Ui;
@@ -109,16 +118,17 @@ export function createInitialState(seed: number): GameState {
     seed,
     rngState: seedToRngState(seed),
     nextId: 1,
+    groundY: GROUND_Y,
     player: { x: PLAYER_X, y: PLAYER_START_Y, vy: 0, cooldownMs: 0 },
     // A long, low first roof under the sleigh so every run starts fair.
     roofs: [
       {
         id: 0, x: -40, width: 560, height: 90,
         chimney: { offset: 380, width: 24, height: 30 },
-        tree: { offset: 270, width: TREE_WIDTH, height: TREE_HEIGHT, color: PALETTE.pine },
       },
     ],
     presents: [],
+    trees: [],
     settings: { reducedMotion: false },
     fx: {},
     ui: { overlay: null, buttons: [] },

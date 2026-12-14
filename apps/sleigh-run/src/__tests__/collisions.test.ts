@@ -8,7 +8,7 @@ describe('collisions and score', () => {
   it('hitting a roof ends the run', () => {
     const base = playing(1);
     const { x, y } = base.player;
-    const roof: Roof = { id: 500, x: x - 40, width: 80, height: HEIGHT - y + PLAYER_HALF_H / 2, chimney: null, tree: null };
+    const roof: Roof = { id: 500, x: x - 40, width: 80, height: HEIGHT - y + PLAYER_HALF_H / 2, chimney: null };
     const crashed = step({ ...base, roofs: [roof], presents: [] });
     expect(crashed.status).toBe('gameover');
   });

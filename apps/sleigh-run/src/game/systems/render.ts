@@ -60,6 +60,7 @@ export function render(ctx: CanvasRenderingContext2D, state: GameState): void {
   ctx.save();
   drawSky(ctx, state);
   drawFarHouses(ctx, state);
+  for (const tree of state.trees) drawTree(ctx, tree);
   for (const roof of state.roofs) drawRoof(ctx, roof);
   for (const present of state.presents) drawPresent(ctx, present, state.tick);
   drawSleigh(ctx, state);
@@ -146,8 +147,6 @@ function drawRoof(ctx: CanvasRenderingContext2D, roof: Roof): void {
     ctx.fillRect(x + c.offset - 3, top - c.height - 5, c.width + 6, 6);
   }
 
-  if (roof.tree) drawTree(ctx, roof.tree, x + roof.tree.offset, top);
-
   ctx.fillStyle = PALETTE.deep;
   ctx.fillRect(x, top, roof.width, roof.height);
   ctx.strokeStyle = '#2A3366';
@@ -183,9 +182,10 @@ function drawRoof(ctx: CanvasRenderingContext2D, roof: Roof): void {
   }
 }
 
-function drawTree(ctx: CanvasRenderingContext2D, tree: Tree, left: number, baseY: number): void {
-  const { width: w, height: h } = tree;
-  const cx = left + w / 2;
+function drawTree(ctx: CanvasRenderingContext2D, tree: Tree): void {
+  const { width: w, height: h, baseY } = tree;
+  if (tree.x > WIDTH || tree.x + w < 0) return;
+  const cx = tree.x + w / 2;
   const trunkH = h * 0.14;
 
   ctx.fillStyle = '#6B4423';
@@ -212,6 +212,12 @@ function drawTree(ctx: CanvasRenderingContext2D, tree: Tree, left: number, baseY
   ctx.fillRect(cx - 3, baseY - h * 0.62, 5, 5);
   ctx.beginPath();
   ctx.arc(cx, baseY - h + 1, 4, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Snow drift on the ground around the trunk.
+  ctx.fillStyle = PALETTE.snow;
+  ctx.beginPath();
+  ctx.ellipse(cx, baseY, w * 0.45, 6, 0, Math.PI, Math.PI * 2);
   ctx.fill();
 }
 

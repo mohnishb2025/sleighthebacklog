@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { pressing } from '../game/actions';
 import { HEIGHT, PALETTE } from '../game/constants';
-import { createInitialState } from '../game/state';
-import { playing, stepN } from './helpers';
+import { createInitialState, type GameState } from '../game/state';
+import { update } from '../game/update';
+import { STEP_SECONDS } from '../game/loop';
+import { playing, step, stepN } from './helpers';
 
 function isGreen(hex: string): boolean {
   const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex);
@@ -11,45 +13,66 @@ function isGreen(hex: string): boolean {
   return g > r && g > b;
 }
 
+/** Green, trunk on the ground line, and standing in open ground (not inside any roof). */
+function expectGreenAndPlanted(s: GameState): void {
+  expect(s.groundY).toBe(HEIGHT);
+  expect(s.trees.length).toBeGreaterThan(0);
+  for (const t of s.trees) {
+    expect(isGreen(t.color)).toBe(true);
+    expect(t.planted).toBe(true);
+    expect(t.baseY).toBe(s.groundY);
+    expect(t.y + t.height).toBe(s.groundY);
+    for (const r of s.roofs) {
+      expect(t.x + t.width <= r.x || r.x + r.width <= t.x).toBe(true);
+    }
+  }
+}
+
 describe('christmas tree', () => {
-  it('shows a green tree on the first roof from the title screen', () => {
+  it('shows a green tree planted on the ground on the title screen', () => {
     const s = createInitialState(7);
-    const roof = s.roofs.find((r) => r.tree !== null)!;
-    expect(roof).toBeDefined();
-    expect(roof.tree!.color).toBe(PALETTE.pine);
-    expect(isGreen(roof.tree!.color)).toBe(true);
+    expectGreenAndPlanted(s);
+    const visible = s.trees.filter((t) => t.x >= 0 && t.x + t.width <= 960);
+    expect(visible.length).toBeGreaterThan(0);
+    expect(visible[0]!.color).toBe(PALETTE.pine);
   });
 
-  it('plants every tree on its roof, standing on the roof top', () => {
-    const s = stepN(playing(3), 120, pressing('flap'));
-    for (const roof of [...s.roofs, ...createInitialState(3).roofs]) {
-      if (!roof.tree) continue;
-      expect(roof.tree.offset).toBeGreaterThanOrEqual(0);
-      expect(roof.tree.offset + roof.tree.width).toBeLessThanOrEqual(roof.width);
-      expect(HEIGHT - roof.height).toBeGreaterThan(0);
-      expect(roof.tree.height).toBeGreaterThan(0);
-      expect(isGreen(roof.tree.color)).toBe(true);
+  it('stays green and planted while playing with Space spam, across many seeds', () => {
+    for (let seed = 1; seed <= 20; seed++) {
+      let s = playing(seed);
+      for (let i = 0; i < 600 && s.status === 'playing'; i++) {
+        s = step(s, i % 2 === 0 ? pressing('flap') : undefined);
+        expectGreenAndPlanted(s);
+      }
     }
   });
 
-  it('keeps the tree off the chimney and spawns more trees ahead', () => {
-    const s = createInitialState(11);
-    for (const roof of s.roofs) {
-      if (!roof.tree || !roof.chimney) continue;
-      const t = roof.tree;
-      const c = roof.chimney;
-      expect(t.offset + t.width <= c.offset || c.offset + c.width <= t.offset).toBe(true);
-    }
-    const many = Array.from({ length: 20 }, (_, i) => createInitialState(i + 1));
-    expect(many.some((g) => g.roofs.slice(1).some((r) => r.tree !== null))).toBe(true);
+  it('stays put while paused and after resuming', () => {
+    let s = stepN(playing(3), 30, pressing('flap'));
+    s = step(s, pressing('pause'));
+    expect(s.paused).toBe(true);
+    const frozen = s.trees;
+    s = stepN(s, 30, pressing('flap'));
+    expect(s.trees).toEqual(frozen);
+    s = step(s, pressing('pause'));
+    expect(s.paused).toBe(false);
+    expectGreenAndPlanted(s);
   });
 
-  it('scrolls with its roof and resets with the run', () => {
-    const s0 = createInitialState(5);
-    const x0 = s0.roofs[0]!.x + s0.roofs[0]!.tree!.offset;
-    const s1 = stepN(playing(5), 10);
-    const roof = s1.roofs.find((r) => r.id === 0)!;
-    expect(roof.x + roof.tree!.offset).toBeLessThan(x0);
-    expect(createInitialState(5).roofs[0]!.tree).toEqual(s0.roofs[0]!.tree);
+  it('scrolls with the world, keeps spawning, and resets on restart', () => {
+    const s0 = playing(5);
+    const first = s0.trees[0]!;
+    const s1 = stepN(s0, 10);
+    const moved = s1.trees.find((t) => t.id === first.id)!;
+    expect(moved.x).toBeLessThan(first.x);
+    expect(moved.y).toBe(first.y);
+
+    let s = s0;
+    for (let i = 0; i < 900; i++) s = update({ ...s, player: { ...s.player, y: 100, vy: 0 } }, pressing('flap'), STEP_SECONDS);
+    expect(s.trees.some((t) => !s0.trees.some((o) => o.id === t.id))).toBe(true);
+    expectGreenAndPlanted(s);
+
+    const r = step(s1, pressing('restart'));
+    expect(r.trees).toEqual(createInitialState(5).trees);
   });
 });
