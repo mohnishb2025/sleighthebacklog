@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { Board, createBoardRunner } from '../../head-elf/src/board.ts';
 import { loadConfig } from '../../head-elf/src/config.ts';
+import { linearFromEnv } from '../../head-elf/src/linear.ts';
 import { exec } from '../../head-elf/src/exec.ts';
 import { logError } from '../../head-elf/src/log.ts';
 import { errorMessage } from '../../head-elf/src/util.ts';
@@ -48,7 +49,7 @@ function krampusConfig(): KrampusConfig {
 function deps(): Deps {
   const base = loadConfig();
   const board = new Board(createBoardRunner(exec, base.boardScope), { timeoutMs: base.timeouts.boardMs, lease: base.claimLease });
-  return { board, exec, config: krampusConfig() };
+  return { board, exec, config: krampusConfig(), linear: linearFromEnv() };
 }
 
 async function main(argv: string[]): Promise<number> {

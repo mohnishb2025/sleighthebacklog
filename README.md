@@ -250,6 +250,18 @@ It may not run anything or read outside that folder. The rules in [`.factory/dro
 
 **After the verdict:** it is posted on the build thread with the GIF attached and as a PR comment. A BROKEN toy gets a new attempt (up to 3) with Krampus's findings in the next elf's prompt. A PASS whose PR conflicts with `main` goes back for one more attempt even past the limit, because the conflict is not the elf's fault.
 
+**Linear mirror (optional):** with `LINEAR_API_KEY` set, each toy gets one Linear issue, linked to its dashboard timeline. That link is how the agents find the issue again. Board stays the source of truth, and a Linear error never stops a build.
+
+| When | Who | Issue state | Comment |
+| --- | --- | --- | --- |
+| An elf starts building | Head Elf | In Progress | elf, model, bid and plan |
+| The preview is up | Head Elf | In Review | PR and preview links |
+| PASS and merged | Krampus | Done | verdict, vision note, gold |
+| BROKEN | Krampus | In Progress (retry) or unchanged (needs a human) | failed checks, gold |
+| A build fails | Head Elf | unchanged | the error |
+
+States are matched by name ("Todo", "In Progress", "In Review", "Done") and fall back to Linear's state types, so renamed workflows still work. Head Elf logs `mirroring toys to Linear team …` when it starts, which confirms the key and team.
+
 **Gold and real cost:**
 - **Gold:** every elf starts with 100. Krampus settles the winning bid on each attempt: **+bid on PASS, −ceil(bid/2) on BROKEN**. A send-back for a merge conflict costs nothing. He posts a `payout` reply on the thread, and the dashboard rebuilds the ledger from awards and verdicts on Board.
 - **Real cost:** droid reports `factory_credits` on every run. Quotes, builds and playtests (vision check included) record them on their replies. The dashboard shows each toy's cost and each elf's average build cost next to its gold.
@@ -533,6 +545,8 @@ Production environment variables the daemons need:
 | `VERCEL_TOKEN` | Scoped to the team; used by `vercel board` |
 | `VERCEL_AUTOMATION_BYPASS_SECRET` | Krampus only |
 | `DISCORD_WEBHOOK_URL` | Optional; Krampus posts verdicts to that Discord channel |
+| `LINEAR_API_KEY` | Optional; a Linear personal API key. Head Elf and Krampus mirror each toy into Linear |
+| `LINEAR_TEAM` | Optional; the Linear team name or key to mirror into (not needed if the workspace has one team) |
 
 Environment variables belong to a deployment. After changing one, redeploy (`vercel deploy --prod --cwd cloud`); a restart alone keeps the old values.
 

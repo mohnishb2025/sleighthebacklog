@@ -8,13 +8,14 @@ import type { ExecFn } from '../../head-elf/src/exec.ts';
 import { shortId } from '../../head-elf/src/git.ts';
 import { log, logError, tail } from '../../head-elf/src/log.ts';
 import { formatReply, parseReply, parseWish, replyLabels, type Wish } from '../../head-elf/src/toy.ts';
-import { errorMessage, isRecord, sleep } from '../../head-elf/src/util.ts';
+import { errorMessage, isRecord, oneLine, sleep } from '../../head-elf/src/util.ts';
 import { loadPlaytest, writePlaytest } from './author.ts';
 import { latestPreview } from './preview.ts';
 import { runPlaytest } from './runner.ts';
 import { runVisionCheck } from './vision.ts';
 import { onDutyMessage, postToDiscord, verdictMessage } from './discord.ts';
-import { firstFailure, MAX_ATTEMPTS, parseAttempt, retryPair, verdictHeadline, verdictMarkdown, type Verdict } from './verdict.ts';
+import { issueDescription, type Linear, type Step } from '../../head-elf/src/linear.ts';
+import { firstFailure, isHostile, MAX_ATTEMPTS, parseAttempt, retryPair, verdictHeadline, verdictMarkdown, type Verdict } from './verdict.ts';
 
 export const KRAMPUS_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const REPO_ROOT = path.resolve(KRAMPUS_ROOT, '..');
@@ -49,6 +50,8 @@ export interface Deps {
   board: Board;
   exec: ExecFn;
   config: KrampusConfig;
+  /** Optional one-way mirror of each toy into Linear. */
+  linear?: Linear | null;
 }
 
 export type Outcome =
@@ -195,6 +198,27 @@ async function commentOnPr(deps: Deps, prUrl: string | null, body: string, scrat
 async function say(deps: Deps, threadId: string, kind: 'verdict' | 'shipped' | 'retry' | 'payout', toyId: string, headline: string, payload: unknown, attach?: string[]) {
   return retrying(`Board ${kind} reply`, () =>
     deps.board.reply(threadId, formatReply(headline, payload), { as: PROFILE, labels: replyLabels(kind, toyId), attach }),
+  );
+}
+
+/** Mirrors a verdict into the toy's Linear issue (if configured): a comment, and a state when given. Never throws. */
+async function mirrorVerdict(deps: Deps, t: PlaytestTarget, v: Verdict, step: Step | undefined, note: string): Promise<void> {
+  const linear = deps.linear;
+  if (!linear) return;
+  const failed = v.assertions.filter((a) => !a.pass && !isHostile(a)).slice(0, 5);
+  const gold = t.award && v.verdict !== 'BLOCKED' ? payoutDelta(v.verdict, t.award.gold) : null;
+  const lines = [
+    `**${verdictHeadline(v)}** (attempt ${t.attempt})`,
+    note,
+    ...failed.map((a) => `- ✗ ${oneLine(a.detail ? `${a.name}: ${a.detail}` : a.name, 300)}`),
+    ...(v.consoleErrors[0] ? [`- Console error: ${oneLine(v.consoleErrors[0], 200)}`] : []),
+    ...(v.vision ? [`Vision check (advisory): ${v.vision.visible ? 'visible' : 'not visible'}, ${v.vision.confidence.toFixed(2)}${v.vision.bug ? ` - ${oneLine(v.vision.bug, 150)}` : ''}`] : []),
+    ...(gold !== null && t.award ? [`Gold: ${t.award.elf} ${gold >= 0 ? '+' : ''}${gold}`] : []),
+    `Replay GIF and full history: ${linear.toyUrl(t.toyId)}`,
+  ].filter(Boolean);
+  await linear.update(
+    { toyId: t.toyId, title: t.wish.title, description: issueDescription(t.wish, linear.toyUrl(t.toyId)) },
+    { step, comment: lines.join('\n'), log: (m) => logError(PROFILE, m) },
   );
 }
 
@@ -420,13 +444,16 @@ export async function playOnce(deps: Deps, playtestTaskId: string, opts: { alrea
         await say(deps, t.buildTaskId, 'verdict', t.toyId, 'Krampus: PASS, but the PR conflicts with main. Sent back to merge main.', conflict);
         await board.fail(playtestTaskId, 'PR conflicts with main', { as: PROFILE });
         finished = true;
-        return { status: 'broken', verdict: conflict, retry: await retryOrGiveUp(deps, t, conflict, { ignoreLimit: true }) };
+        const retry = await retryOrGiveUp(deps, t, conflict, { ignoreLimit: true });
+        await mirrorVerdict(deps, t, v, 'progress', 'The playtest passed, but the PR conflicts with main (another toy shipped first). Sent back to merge main.');
+        return { status: 'broken', verdict: conflict, retry };
       }
       // Ship first: a Board claim problem must never block a merge Krampus has approved.
       finished = true;
       const mergeCommit = await ship(deps, t);
       await payOut(deps, t, 'PASS');
       await notifyDiscord(deps, t, v, PRODUCTION_URL);
+      await mirrorVerdict(deps, t, v, 'done', `Merged and live: ${PRODUCTION_URL}`);
       try {
         await board.complete(playtestTaskId, verdictHeadline(v), { as: PROFILE });
       } catch (err) {
@@ -438,7 +465,15 @@ export async function playOnce(deps: Deps, playtestTaskId: string, opts: { alrea
     finished = true;
     await payOut(deps, t, 'BROKEN');
     await notifyDiscord(deps, t, v, null);
-    return { status: 'broken', verdict: v, retry: await retryOrGiveUp(deps, t, v) };
+    const retry = await retryOrGiveUp(deps, t, v);
+    await mirrorVerdict(
+      deps,
+      t,
+      v,
+      retry ? 'progress' : undefined,
+      retry ? `Sent back to the workshop: attempt ${t.attempt + 1} is on the Nice List.` : `Out of attempts (${MAX_ATTEMPTS}); this toy needs a human.`,
+    );
+    return { status: 'broken', verdict: v, retry };
   } finally {
     clearInterval(renew);
     if (!finished) {

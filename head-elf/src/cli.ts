@@ -6,6 +6,7 @@ import { loadElves, pickElf, type Elf } from './elves.ts';
 import { exec } from './exec.ts';
 import { Git } from './git.ts';
 import { GitHub } from './github.ts';
+import { linearFromEnv } from './linear.ts';
 import { log, logError } from './log.ts';
 import { awardHeadline, awardPayload, bidHeadline, runAuction } from './market.ts';
 import { runBuildPipeline, type WinningBid } from './pipeline.ts';
@@ -172,7 +173,7 @@ async function cmdOnce(config: Config, argv: string[]): Promise<number> {
     const { elf, bid, market } = task
       ? await assign(config, board, elves, task, undefined, controller.signal)
       : { elf: pickElf(elves, values.elf), bid: null, market: config.market };
-    const outcome = await runBuildPipeline({ config, board, exec, elf }, taskId, {
+    const outcome = await runBuildPipeline({ config, board, exec, elf, linear: linearFromEnv() }, taskId, {
       findings: readFindings(values.findings),
       signal: controller.signal,
       bid,
@@ -204,6 +205,14 @@ async function cmdRun(config: Config, argv: string[]): Promise<number> {
     '[head-elf]',
     `watching ${config.channel} with ${values.elf ? `${pickElf(elves, values.elf).name} only` : `market ${config.market} (${elves.map((e) => e.name).join(', ')})`}`,
   );
+  const linear = linearFromEnv();
+  if (linear) {
+    // Also proves the key and team work every time Head Elf starts.
+    await linear
+      .team()
+      .then((t) => log('[head-elf]', `mirroring toys to Linear team ${t.name} (${t.key})`))
+      .catch((err: unknown) => logError('[head-elf]', `Linear mirror off: ${errorMessage(err)}`));
+  }
   try {
     while (!controller.signal.aborted) {
       let task: BoardMessage | null = null;
@@ -229,7 +238,7 @@ async function cmdRun(config: Config, argv: string[]): Promise<number> {
         }
         if (assignment) {
           const previousErrors = errorsByTask.get(taskId) ?? 0;
-          const outcome = await runBuildPipeline({ config, board, exec, elf: assignment.elf }, taskId, {
+          const outcome = await runBuildPipeline({ config, board, exec, elf: assignment.elf, linear }, taskId, {
             signal: controller.signal,
             failOnEarlyError: previousErrors >= 1,
             bid: assignment.bid,

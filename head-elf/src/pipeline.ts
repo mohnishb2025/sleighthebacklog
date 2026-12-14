@@ -8,6 +8,7 @@ import type { ExecFn } from './exec.ts';
 import { Git, branchForTask, shortId } from './git.ts';
 import { GitHub } from './github.ts';
 import { findVercelDeployment } from './vercel.ts';
+import { issueDescription, type Linear, type Step } from './linear.ts';
 import { log, logError, redact, tail } from './log.ts';
 import { buildElfPrompt } from './prompt.ts';
 import { formatReply, parseWish, replyLabels, type ReplyKind, type Wish } from './toy.ts';
@@ -18,6 +19,8 @@ export interface PipelineDeps {
   board: Board;
   exec: ExecFn;
   elf: Elf;
+  /** Optional one-way mirror of each toy into Linear. */
+  linear?: Linear | null;
 }
 
 export interface PipelineOptions {
@@ -529,6 +532,16 @@ async function announcePreview(ctx: Ctx): Promise<PreviewPayload> {
   return payload;
 }
 
+/** Mirrors this toy into Linear (if configured): ensure its issue, then optionally move it and comment. Never throws. */
+async function mirror(ctx: Ctx, step: Step | undefined, comment: string): Promise<void> {
+  const linear = ctx.deps.linear;
+  if (!linear || !ctx.wish) return;
+  await linear.update(
+    { toyId: ctx.toyId, title: ctx.wish.title, description: issueDescription(ctx.wish, linear.toyUrl(ctx.toyId)) },
+    { step, comment, log: (m) => logError(ctx.scope, m) },
+  );
+}
+
 async function handleError(ctx: Ctx, err: unknown): Promise<PipelineOutcome> {
   const { board, elf } = ctx.deps;
   const claimLost = ctx.claimLost || err instanceof ClaimLostError || isBoardError(err, 'claim_lost');
@@ -561,6 +574,7 @@ async function handleError(ctx: Ctx, err: unknown): Promise<PipelineOutcome> {
     } else {
       await board.fail(ctx.taskId, oneLine(`Build failed during ${ctx.stage}: ${message}`, 300), { as: elf.profile });
       log(ctx.scope, 'build task failed');
+      await mirror(ctx, undefined, `Build failed during ${ctx.stage}: ${message}`);
     }
   } catch (boardErr) {
     logError(ctx.scope, `could not ${release ? 'release' : 'fail'} the task: ${errorMessage(boardErr)}`);
@@ -618,6 +632,14 @@ export async function runBuildPipeline(deps: PipelineDeps, buildTaskId: string, 
         attempt: ctx.attempt,
       }),
     );
+    const bid = ctx.opts.bid;
+    await mirror(
+      ctx,
+      'progress',
+      `**${deps.elf.name}** picked this up (attempt ${ctx.attempt}, ${deps.elf.droidModelId})` +
+        (bid ? ` for **${bid.gold} gold** at ${Math.round(bid.confidence * 100)}% confidence.` : '.') +
+        (bid?.plan ? `\n\nPlan: ${bid.plan}` : ''),
+    );
     await step(ctx, '3 worktree', () => prepareWorktree(ctx));
     await step(ctx, '4 pnpm install', () => installDeps(ctx));
     await step(ctx, '5 droid exec', () => runElf(ctx));
@@ -637,6 +659,7 @@ export async function runBuildPipeline(deps: PipelineDeps, buildTaskId: string, 
       await deps.board.fail(ctx.taskId, reason, { as: deps.elf.profile });
       ctx.claimHeld = false;
       log(ctx.scope, `build task failed: ${reason}`);
+      await mirror(ctx, undefined, `Build failed: ${reason}.`);
       return { status: 'failed', buildTaskId, error: reason };
     }
 
@@ -658,6 +681,14 @@ export async function runBuildPipeline(deps: PipelineDeps, buildTaskId: string, 
       }
       ctx.claimHeld = false;
     });
+    await mirror(
+      ctx,
+      'review',
+      `**${deps.elf.name}'s build is up.** Krampus is playtesting it.\n\n` +
+        [ctx.prUrl ? `- Pull request: ${ctx.prUrl}` : null, ctx.previewUrl ? `- Preview: ${ctx.previewUrl}` : '- No preview was found.']
+          .filter(Boolean)
+          .join('\n'),
+    );
     log(ctx.scope, `toy done in ${Math.round((Date.now() - ctx.startedAt) / 1000)}s`);
     return { status: 'completed', buildTaskId, prUrl: ctx.prUrl, previewUrl: ctx.previewUrl ?? null };
   } catch (err) {
