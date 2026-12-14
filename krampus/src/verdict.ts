@@ -19,6 +19,10 @@ export interface Verdict {
   prUrl: string | null;
   /** Why the playtest could not run; set only for BLOCKED. */
   reason?: string;
+  /** Stills saved from the replay for the vision check. */
+  keyFrames?: string[];
+  /** What a vision model saw in the key frames. Advisory: it never changes the verdict. */
+  vision?: { visible: boolean; bug?: string; confidence: number } | null;
 }
 
 export const MAX_ATTEMPTS = 3;
@@ -80,6 +84,10 @@ export function verdictMarkdown(v: Verdict, boardThreadId?: string): string {
   if (v.consoleErrors.length > 0) {
     lines.push('', 'Console errors:');
     for (const e of v.consoleErrors.slice(0, 10)) lines.push(`- \`${oneLine(e, 300).replace(/`/g, "'")}\``);
+  }
+  if (v.vision) {
+    const seen = v.vision.visible ? 'feature visible' : 'feature NOT visible';
+    lines.push('', `Vision check (advisory): ${seen}, confidence ${v.vision.confidence.toFixed(2)}${v.vision.bug ? ` - ${oneLine(v.vision.bug, 200)}` : ''}`);
   }
   lines.push('', `Preview: ${v.previewUrl} | ${Math.round(v.durationMs / 1000)} s`);
   if (boardThreadId) lines.push(`Replay GIF: attached to the Board verdict on ${boardThreadId}.`);

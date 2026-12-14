@@ -38,6 +38,7 @@ function krampusConfig(): KrampusConfig {
     testingMd: path.join(REPO_ROOT, 'apps', 'sleigh-run', 'TESTING.md'),
     droidFile: path.join(REPO_ROOT, '.factory', 'droids', 'krampus.md'),
     bypassSecret: bypassSecret(path.join(KRAMPUS_ROOT, '.env')),
+    visionModel: process.env.KRAMPUS_VISION_MODEL?.trim() || 'claude-sonnet-5',
   };
 }
 

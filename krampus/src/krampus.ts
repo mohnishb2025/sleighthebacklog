@@ -12,6 +12,7 @@ import { errorMessage, isRecord, sleep } from '../../head-elf/src/util.ts';
 import { loadPlaytest, writePlaytest } from './author.ts';
 import { latestPreview } from './preview.ts';
 import { runPlaytest } from './runner.ts';
+import { runVisionCheck } from './vision.ts';
 import { firstFailure, MAX_ATTEMPTS, parseAttempt, retryPair, verdictHeadline, verdictMarkdown, type Verdict } from './verdict.ts';
 
 export const KRAMPUS_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -35,6 +36,8 @@ export interface KrampusConfig {
   testingMd: string;
   droidFile: string;
   bypassSecret?: string;
+  /** Model for the advisory vision check on key frames, or `off`. */
+  visionModel: string;
 }
 
 export interface Deps {
@@ -251,6 +254,30 @@ async function retryOrGiveUp(
   return { buildTaskId: build.id, playtestTaskId: playtest.id };
 }
 
+/**
+ * Runs the advisory vision check on the replay's key frames and stores the result on the verdict. Never throws and
+ * never changes PASS/BROKEN. Returns the Factory credits it used.
+ */
+async function addVision(deps: Deps, v: Verdict, wish: Wish, workDir: string, scope: string): Promise<number | null> {
+  if (v.verdict === 'BLOCKED' || !v.keyFrames?.length || deps.config.visionModel === 'off') return null;
+  try {
+    const { vision, credits } = await runVisionCheck(deps.exec, {
+      droidPath: deps.config.droidPath,
+      model: deps.config.visionModel,
+      frames: v.keyFrames,
+      wish,
+      workDir,
+      timeoutMs: 3 * 60_000,
+    });
+    v.vision = vision;
+    if (vision) log(scope, `vision: ${vision.visible ? 'visible' : 'not visible'} ${vision.confidence.toFixed(2)}${vision.bug ? ` (${vision.bug})` : ''}`);
+    return credits;
+  } catch (err) {
+    logError(scope, `vision check skipped: ${errorMessage(err)}`);
+    return null;
+  }
+}
+
 /** Writes and runs a playtest for a task without claiming, posting, merging or retrying. */
 export async function dryRun(deps: Deps, playtestTaskId: string): Promise<Verdict | { blocked: string }> {
   const { board, config } = deps;
@@ -275,6 +302,7 @@ export async function dryRun(deps: Deps, playtestTaskId: string): Promise<Verdic
   log(scope, `playing ${t.previewUrl}`);
   const outDir = path.join(config.outputRoot, id);
   const v = await runPlaytest({ previewUrl: t.previewUrl, prUrl: t.prUrl, playtest: await loadPlaytest(file), outDir, bypassSecret: config.bypassSecret });
+  await addVision(deps, v, t.wish, path.join(config.workspaceRoot, `${id}-vision`), scope);
   fs.mkdirSync(outDir, { recursive: true });
   fs.writeFileSync(path.join(outDir, 'verdict.json'), JSON.stringify(v, null, 2));
   log(scope, verdictHeadline(v));
@@ -332,11 +360,14 @@ export async function playOnce(deps: Deps, playtestTaskId: string, opts: { alrea
     log(scope, `playing ${t.previewUrl}`);
     const outDir = path.join(config.outputRoot, id);
     const v = await runPlaytest({ previewUrl: t.previewUrl, prUrl: t.prUrl, playtest, outDir, bypassSecret: config.bypassSecret });
+    const visionCredits = await addVision(deps, v, t.wish, path.join(config.workspaceRoot, `${id}-vision`), scope);
     fs.mkdirSync(outDir, { recursive: true });
     fs.writeFileSync(path.join(outDir, 'verdict.json'), JSON.stringify(v, null, 2));
     log(scope, verdictHeadline(v));
 
-    await say(deps, t.buildTaskId, 'verdict', t.toyId, verdictHeadline(v), { ...v, factoryCredits: credits }, v.gifPath ? [v.gifPath] : undefined);
+    const spent = (credits ?? 0) + (visionCredits ?? 0);
+    const { keyFrames: _frames, ...posted } = v;
+    await say(deps, t.buildTaskId, 'verdict', t.toyId, verdictHeadline(v), { ...posted, factoryCredits: spent || null }, v.gifPath ? [v.gifPath] : undefined);
     if (v.verdict !== 'BLOCKED') await commentOnPr(deps, t.prUrl, verdictMarkdown(v, t.buildTaskId), outDir);
 
     if (v.verdict === 'BLOCKED') {
