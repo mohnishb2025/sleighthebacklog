@@ -201,9 +201,14 @@ export async function playOnce(deps: Deps, playtestTaskId: string, opts: { alrea
       return { status: 'blocked', reason: v.reason ?? 'unknown' };
     }
     if (v.verdict === 'PASS') {
-      await board.complete(playtestTaskId, verdictHeadline(v), { as: PROFILE });
+      // Ship first: a Board claim problem must never block a merge Krampus has approved.
       finished = true;
       const mergeCommit = await ship(deps, t);
+      try {
+        await board.complete(playtestTaskId, verdictHeadline(v), { as: PROFILE });
+      } catch (err) {
+        logError(PROFILE, `shipped, but could not complete the playtest task (continuing): ${errorMessage(err)}`);
+      }
       return { status: 'pass', verdict: v, mergeCommit };
     }
     await board.fail(playtestTaskId, firstFailure(v), { as: PROFILE });
