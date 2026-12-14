@@ -5,6 +5,7 @@ import { movement } from './systems/movement';
 import { score } from './systems/score';
 import { sled } from './systems/sled';
 import { spawn } from './systems/spawn';
+import { stars } from './systems/stars';
 
 /** Restart: a fresh run with the same seed, already flying. */
 export function restart(state: GameState): GameState {
@@ -21,7 +22,7 @@ export function update(state: GameState, input: StepInput, dt: number): GameStat
   let next: GameState = { ...state, tick: state.tick + 1 };
 
   if (next.status === 'title') {
-    if (!wasPressed(input, 'flap')) return next;
+    if (!wasPressed(input, 'flap')) return stars(next, input, dt);
     next = { ...next, status: 'playing' };
   }
 
@@ -38,7 +39,11 @@ export function update(state: GameState, input: StepInput, dt: number): GameStat
     next = { ...next, ui: { overlay: null, buttons: [] } };
   }
 
-  if (next.status !== 'playing' || next.paused) return next;
+  if (next.paused) return next;
+
+  // The sky is ambient: it keeps twinkling on the title and game-over screens.
+  next = stars(next, input, dt);
+  if (next.status !== 'playing') return next;
 
   next = movement(next, input, dt);
   next = spawn(next, input, dt);
