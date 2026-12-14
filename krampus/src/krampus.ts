@@ -7,7 +7,7 @@ import { extractJson } from '../../head-elf/src/board.ts';
 import type { ExecFn } from '../../head-elf/src/exec.ts';
 import { shortId } from '../../head-elf/src/git.ts';
 import { log, logError, tail } from '../../head-elf/src/log.ts';
-import { formatReply, parseWish, replyLabels, type Wish } from '../../head-elf/src/toy.ts';
+import { formatReply, parseReply, parseWish, replyLabels, type Wish } from '../../head-elf/src/toy.ts';
 import { errorMessage, isRecord, sleep } from '../../head-elf/src/util.ts';
 import { loadPlaytest, writePlaytest } from './author.ts';
 import { latestPreview } from './preview.ts';
@@ -58,6 +58,32 @@ export interface PlaytestTarget {
   previewUrl: string | null;
   /** First line of each progress reply on the build thread: what the elf says it built. */
   buildNotes: string[];
+  /** Who won this build's auction and for how much; null when there was no auction. */
+  award: AwardInfo | null;
+}
+
+export interface AwardInfo {
+  elf: string;
+  profile: string;
+  gold: number;
+}
+
+/** The latest award reply on a build thread, if it names a winner and a positive bid. */
+export function awardOf(replies: BoardMessage[]): AwardInfo | null {
+  const award = replies.filter((r) => r.labels.kind === 'award').at(-1);
+  if (!award) return null;
+  const { payload } = parseReply(award.text);
+  if (!isRecord(payload)) return null;
+  const profile = typeof payload.profile === 'string' ? payload.profile : null;
+  const elf = typeof payload.winner === 'string' ? payload.winner : null;
+  const gold = isRecord(payload.bid) && typeof payload.bid.gold === 'number' ? payload.bid.gold : null;
+  if (!profile || !elf || gold === null || gold <= 0) return null;
+  return { elf, profile, gold };
+}
+
+/** Gold change for a verdict: the bid on PASS, minus half the bid (rounded up) on BROKEN. */
+export function payoutDelta(verdict: 'PASS' | 'BROKEN', gold: number): number {
+  return verdict === 'PASS' ? gold : -Math.ceil(gold / 2);
 }
 
 /** First lines of the build thread's progress replies, oldest first. */
@@ -119,6 +145,7 @@ export async function resolveTarget(board: Board, playtest: BoardMessage): Promi
     prUrl: preview?.prUrl ?? null,
     previewUrl: preview?.previewUrl ?? null,
     buildNotes: buildNotes(build.replies),
+    award: awardOf(build.replies),
   };
 }
 
@@ -157,10 +184,22 @@ async function commentOnPr(deps: Deps, prUrl: string | null, body: string, scrat
   }
 }
 
-async function say(deps: Deps, threadId: string, kind: 'verdict' | 'shipped' | 'retry', toyId: string, headline: string, payload: unknown, attach?: string[]) {
+async function say(deps: Deps, threadId: string, kind: 'verdict' | 'shipped' | 'retry' | 'payout', toyId: string, headline: string, payload: unknown, attach?: string[]) {
   return retrying(`Board ${kind} reply`, () =>
     deps.board.reply(threadId, formatReply(headline, payload), { as: PROFILE, labels: replyLabels(kind, toyId), attach }),
   );
+}
+
+/** Posts the gold change for this verdict on the build thread. Best effort: the ledger is read from verdicts anyway. */
+async function payOut(deps: Deps, t: PlaytestTarget, verdict: 'PASS' | 'BROKEN'): Promise<void> {
+  if (!t.award) return;
+  const delta = payoutDelta(verdict, t.award.gold);
+  const headline = delta >= 0 ? `${t.award.elf} earns ${delta} gold (PASS)` : `${t.award.elf} pays ${-delta} gold (BROKEN)`;
+  try {
+    await say(deps, t.buildTaskId, 'payout', t.toyId, headline, { elf: t.award.elf, profile: t.award.profile, bid: t.award.gold, delta, verdict });
+  } catch (err) {
+    logError(PROFILE, `could not post the payout: ${errorMessage(err)}`);
+  }
 }
 
 /** True when GitHub says the PR cannot merge into its base because of conflicts. Waits briefly while GitHub computes it. */
@@ -326,6 +365,7 @@ export async function playOnce(deps: Deps, playtestTaskId: string, opts: { alrea
       // Ship first: a Board claim problem must never block a merge Krampus has approved.
       finished = true;
       const mergeCommit = await ship(deps, t);
+      await payOut(deps, t, 'PASS');
       try {
         await board.complete(playtestTaskId, verdictHeadline(v), { as: PROFILE });
       } catch (err) {
@@ -335,6 +375,7 @@ export async function playOnce(deps: Deps, playtestTaskId: string, opts: { alrea
     }
     await board.fail(playtestTaskId, firstFailure(v), { as: PROFILE });
     finished = true;
+    await payOut(deps, t, 'BROKEN');
     return { status: 'broken', verdict: v, retry: await retryOrGiveUp(deps, t, v) };
   } finally {
     clearInterval(renew);

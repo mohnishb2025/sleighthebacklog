@@ -1,5 +1,17 @@
 import { board } from '@vercel/board';
-import { computeMetrics, deriveAll, toBoardMsg, toView, type BoardMsg, type Metrics, type TaskBundle, type ToyDetail, type ToyView } from './derive';
+import {
+  computeMetrics,
+  computeRoster,
+  deriveAll,
+  toBoardMsg,
+  toView,
+  type BoardMsg,
+  type Metrics,
+  type RosterEntry,
+  type TaskBundle,
+  type ToyDetail,
+  type ToyView,
+} from './derive';
 import { isRecord } from './parse';
 import { CHANNEL, createWishTasks, type Wish, type WishBoard } from './wish';
 
@@ -107,9 +119,9 @@ export function getToys(): Promise<ToyDetail[]> {
   return store.lastGood ? Promise.resolve(store.lastGood) : data;
 }
 
-export async function getState(): Promise<{ toys: ToyView[]; metrics: Metrics }> {
+export async function getState(): Promise<{ toys: ToyView[]; metrics: Metrics; roster: RosterEntry[] }> {
   const toys = (await getToys()).map(toView);
-  return { toys, metrics: computeMetrics(toys) };
+  return { toys, metrics: computeMetrics(toys), roster: computeRoster(toys) };
 }
 
 export async function getToy(id: string): Promise<ToyDetail | null> {

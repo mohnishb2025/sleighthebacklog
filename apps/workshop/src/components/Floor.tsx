@@ -2,13 +2,14 @@
 
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
-import type { Metrics, ToyView, VerdictView } from '@/lib/derive';
+import type { Metrics, RosterEntry, ToyView, VerdictView } from '@/lib/derive';
 import { STATE_META, StateBadge } from './StateBadge';
 import { WishModal } from './WishModal';
 
 interface StateResponse {
   toys: ToyView[];
   metrics: Metrics;
+  roster?: RosterEntry[];
 }
 
 const ACTIVE = ['building', 'bidding', 'playtest', 'broken'] as const;
@@ -106,6 +107,7 @@ export function Floor() {
         </section>
       </div>
 
+      {data?.roster && data.roster.length > 0 && <Roster roster={data.roster} />}
       <MetricsBar metrics={data?.metrics ?? null} />
       {wishOpen && <WishModal onClose={() => setWishOpen(false)} onFiled={() => void refresh()} />}
     </main>
@@ -213,6 +215,31 @@ function Booth({ toy, verdict }: { toy: ToyView; verdict: VerdictView }) {
         </p>
       )}
     </div>
+  );
+}
+
+/** The elves' gold: everyone starts at 100; Krampus pays the bid on PASS and fines half of it on BROKEN. */
+function Roster({ roster }: { roster: RosterEntry[] }) {
+  return (
+    <section aria-labelledby="roster" className="rounded-md border border-muted/30 bg-deep/80 px-4 py-3">
+      <h2 id="roster" className="mb-2 text-xs text-snow">
+        ELF ROSTER <span className="font-sans text-muted">(gold: +bid on PASS, −half on BROKEN)</span>
+      </h2>
+      <ul className="grid gap-2 sm:grid-cols-3">
+        {roster.map((r, i) => (
+          <li key={r.elf} className="flex items-center justify-between rounded border border-muted/20 px-3 py-2 text-sm">
+            <span>
+              {i === 0 && r.gold > 100 ? '★ ' : ''}
+              <strong>{r.elf}</strong>
+              <span className="ml-2 text-xs text-muted">
+                won {r.won} · passed {r.passed} · broken {r.broken}
+              </span>
+            </span>
+            <strong className={r.gold >= 100 ? 'text-lamp' : 'text-krampus'}>{r.gold}g</strong>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

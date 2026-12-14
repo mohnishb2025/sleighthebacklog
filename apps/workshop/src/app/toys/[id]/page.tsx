@@ -11,6 +11,7 @@ const KIND_LABEL: Record<TimelineEvent['kind'], string> = {
   'build-task': 'Wish / build task',
   'playtest-task': 'Playtest task',
   bid: 'Bid',
+  award: 'Award',
   progress: 'Progress',
   preview: 'Preview',
   verdict: 'Verdict',

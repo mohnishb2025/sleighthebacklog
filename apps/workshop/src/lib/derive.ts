@@ -2,7 +2,30 @@ import { firstUrl, isRecord, num, parseReply, parseWishText, str } from './parse
 import type { Wish } from './wish';
 
 export type ToyState = 'open' | 'bidding' | 'building' | 'playtest' | 'broken' | 'shipped' | 'blocked' | 'failed';
-export type ReplyKind = 'bid' | 'progress' | 'preview' | 'verdict' | 'shipped' | 'payout' | 'retry';
+export type ReplyKind = 'bid' | 'award' | 'progress' | 'preview' | 'verdict' | 'shipped' | 'payout' | 'retry';
+
+/** Every elf starts with this much gold. */
+export const STARTING_GOLD = 100;
+/** The elves on the roster, shown even before they have won anything. */
+export const ROSTER_ELVES = ['Tinsel', 'Sprocket', 'Holly'] as const;
+
+/** One gold change: the elf that won a build attempt's auction, settled by Krampus's verdict on that attempt. */
+export interface LedgerEntry {
+  elf: string;
+  bid: number;
+  delta: number;
+  verdict: 'PASS' | 'BROKEN';
+  attempt: number;
+  at: string;
+}
+
+export interface RosterEntry {
+  elf: string;
+  gold: number;
+  won: number;
+  passed: number;
+  broken: number;
+}
 
 export interface BoardAttachment {
   id: string;
@@ -80,6 +103,9 @@ export interface ToyView {
   taskState: string;
   winner: string | null;
   bids: Bid[];
+  /** Auctions won on this toy, one per build attempt that went to market. */
+  awards: { elf: string; gold: number | null; attempt: number }[];
+  ledger: LedgerEntry[];
   latestProgress: string | null;
   progress: string[];
   prUrl: string | null;
@@ -298,6 +324,31 @@ export function deriveToy(group: ToyGroup): ToyDetail {
       at: msg.createdAt,
     };
   });
+  // The latest award on each build task: who won that attempt and for how much gold.
+  const awardByTask = new Map<string, { elf: string; gold: number | null; attempt: number }>();
+  for (const r of ofKind('award')) {
+    const { payload } = parseReply(r.msg.text);
+    const profile = payload ? str(payload.profile) : null;
+    const elf = (payload && str(payload.winner)) ?? (profile ? elfName(profile) : null);
+    if (!elf) continue;
+    const bid = payload && isRecord(payload.bid) ? num(payload.bid.gold) : null;
+    awardByTask.set(r.taskId, { elf, gold: bid, attempt: r.attempt });
+  }
+  const awards = [...awardByTask.values()];
+
+  // Krampus settles each attempt's bid: +bid on PASS, -ceil(bid/2) on BROKEN. A send-back for a merge conflict with
+  // main is not the elf's fault and costs nothing.
+  // Verdicts normally sit on the build thread; one on a playtest thread belongs to the build that playtest needs.
+  const playtestToBuild = new Map(group.playtests.map((p) => [p.root.id, p.root.labels.toy ?? '']));
+  const ledger: LedgerEntry[] = ofKind('verdict').flatMap((r) => {
+    const award = awardByTask.get(playtestToBuild.get(r.taskId) || r.taskId);
+    if (!award || award.gold === null || award.gold <= 0) return [];
+    const v = parseVerdict(r.msg, r.attempt);
+    if (/conflicts with main/i.test(v.headline)) return [];
+    const delta = v.verdict === 'PASS' ? award.gold : -Math.ceil(award.gold / 2);
+    return [{ elf: award.elf, bid: award.gold, delta, verdict: v.verdict, attempt: r.attempt, at: r.msg.createdAt }];
+  });
+
   const progress = ofKind('progress').map((r) => parseReply(r.msg.text).headline);
   const progressMsgs = ofKind('progress');
 
@@ -366,7 +417,7 @@ export function deriveToy(group: ToyGroup): ToyDetail {
       return {
         id: msg.id,
         taskId,
-        kind: k && ['bid', 'progress', 'preview', 'verdict', 'shipped', 'payout', 'retry'].includes(k) ? k : 'note',
+        kind: k && ['bid', 'award', 'progress', 'preview', 'verdict', 'shipped', 'payout', 'retry'].includes(k) ? k : 'note',
         who: who(msg),
         headline,
         payload,
@@ -390,6 +441,8 @@ export function deriveToy(group: ToyGroup): ToyDetail {
     taskState: buildState,
     winner,
     bids,
+    awards,
+    ledger,
     latestProgress: progress.at(-1) ?? null,
     progress: progress.slice(-5),
     prUrl,
@@ -425,6 +478,27 @@ export function computeMetrics(toys: ToyView[]): Metrics {
     krampusCatches: toys.reduce((n, t) => n + t.verdicts.filter((v) => v.verdict === 'BROKEN').length, 0),
     avgMinutesToShip: durations.length ? Math.round((durations.reduce((a, b) => a + b, 0) / durations.length) * 10) / 10 : null,
   };
+}
+
+/** Each elf's gold (starting at 100) and record, from every toy's awards and ledger. Richest first. */
+export function computeRoster(toys: Pick<ToyView, 'awards' | 'ledger'>[]): RosterEntry[] {
+  const roster = new Map<string, RosterEntry>(ROSTER_ELVES.map((elf) => [elf, { elf, gold: STARTING_GOLD, won: 0, passed: 0, broken: 0 }]));
+  const entry = (elf: string) => {
+    let e = roster.get(elf);
+    if (!e) roster.set(elf, (e = { elf, gold: STARTING_GOLD, won: 0, passed: 0, broken: 0 }));
+    return e;
+  };
+  for (const toy of toys) {
+    // Tolerate toys derived by an older build (a warm server cache) that have no ledger yet.
+    for (const a of toy.awards ?? []) entry(a.elf).won += 1;
+    for (const l of toy.ledger ?? []) {
+      const e = entry(l.elf);
+      e.gold += l.delta;
+      if (l.verdict === 'PASS') e.passed += 1;
+      else e.broken += 1;
+    }
+  }
+  return [...roster.values()].sort((a, b) => b.gold - a.gold || a.elf.localeCompare(b.elf));
 }
 
 /** Newest activity first, so the Nice List shows what is moving. */
