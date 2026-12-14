@@ -1,6 +1,6 @@
-import { HEIGHT, PALETTE, PLAYER_HALF_W, PRESENT_SIZE, SLED_WIDTH, WIDTH } from '../constants';
+import { FIRE_BEAM_HALF_H, HEIGHT, PALETTE, PLAYER_HALF_W, PRESENT_SIZE, SLED_WIDTH, WIDTH } from '../constants';
 import { createRng } from '../rng';
-import type { GameState, Present, Roof, Tree } from '../state';
+import type { Coal, GameoverReason, GameState, Present, Roof, Tree } from '../state';
 
 
 
@@ -47,6 +47,13 @@ const GROUND_SNOW_DEPTH = 6;
 
 export const FONT = 'ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace';
 
+const GAMEOVER_LINES: Record<GameoverReason, string> = {
+  roof: 'Crashed into a rooftop',
+  fell: 'Fell out of the sky',
+  coal: 'Flew into a lump of coal',
+  fire: 'Burnt by coal fire',
+};
+
 /** Draws the whole frame from state. Never mutates state. */
 export function render(ctx: CanvasRenderingContext2D, state: GameState): void {
   ctx.save();
@@ -57,6 +64,11 @@ export function render(ctx: CanvasRenderingContext2D, state: GameState): void {
   for (const tree of state.trees) drawTree(ctx, tree);
   for (const roof of state.roofs) drawRoof(ctx, roof);
   for (const present of state.presents) drawPresent(ctx, present, state.tick);
+  for (const coal of state.coals) {
+    if (coal.phase === 'warning') drawBeamWarning(ctx, coal, state.tick);
+    else if (coal.phase === 'firing') drawFireBeam(ctx, coal, state.tick);
+  }
+  for (const coal of state.coals) drawCoal(ctx, coal, state.tick);
   drawSleigh(ctx, state);
   drawHud(ctx, state);
   if (state.status === 'title') drawTitle(ctx);
@@ -239,6 +251,133 @@ function drawPresent(ctx: CanvasRenderingContext2D, present: Present, tick: numb
   ctx.fill();
 }
 
+/** A flicker in 0..1 that changes every step; cheap and allocation-free. */
+function flicker(tick: number, salt: number): number {
+  return hash(tick, salt, 0x5eed);
+}
+
+/** Faint preview of where the beam will burn, shown while a coal is warning. */
+function drawBeamWarning(ctx: CanvasRenderingContext2D, coal: Coal, tick: number): void {
+  const pulse = 0.5 + 0.5 * Math.sin(tick * 0.45);
+  ctx.save();
+  ctx.strokeStyle = PALETTE.ember;
+  ctx.lineWidth = 2;
+  ctx.setLineDash([14, 10]);
+  ctx.lineDashOffset = -tick * 2;
+  ctx.globalAlpha = 0.15 + 0.55 * coal.charge * pulse;
+  ctx.beginPath();
+  ctx.moveTo(0, coal.y);
+  ctx.lineTo(WIDTH, coal.y);
+  ctx.stroke();
+  ctx.restore();
+}
+
+/** The fire beam of a firing coal: a screen-wide band of flame at the coal's height. */
+function drawFireBeam(ctx: CanvasRenderingContext2D, coal: Coal, tick: number): void {
+  const y = coal.y;
+  const h = FIRE_BEAM_HALF_H;
+  const f = flicker(tick, coal.id);
+
+  // Outer glow.
+  ctx.fillStyle = PALETTE.red;
+  ctx.globalAlpha = 0.28 + 0.1 * f;
+  ctx.fillRect(0, y - h - 6, WIDTH, 2 * (h + 6));
+  // Flame body.
+  ctx.fillStyle = PALETTE.ember;
+  ctx.globalAlpha = 0.85;
+  ctx.fillRect(0, y - h + 3, WIDTH, 2 * h - 6);
+  // White-hot core.
+  ctx.fillStyle = PALETTE.amber;
+  ctx.globalAlpha = 1;
+  ctx.fillRect(0, y - 3, WIDTH, 6);
+  ctx.fillStyle = PALETTE.snow;
+  ctx.globalAlpha = 0.7 + 0.3 * f;
+  ctx.fillRect(0, y - 1, WIDTH, 2);
+
+  // Tongues of flame licking off both edges of the beam.
+  ctx.fillStyle = PALETTE.ember;
+  ctx.globalAlpha = 0.8;
+  ctx.beginPath();
+  for (let x = ((tick * 6) % 36) - 36; x < WIDTH + 36; x += 36) {
+    const n = hash(Math.round(x / 36), tick >> 1, coal.id);
+    const tall = 6 + n * 10;
+    ctx.moveTo(x - 7, y - h + 3);
+    ctx.lineTo(x, y - h - tall);
+    ctx.lineTo(x + 7, y - h + 3);
+    ctx.moveTo(x + 11, y + h - 3);
+    ctx.lineTo(x + 18, y + h + tall * 0.7);
+    ctx.lineTo(x + 25, y + h - 3);
+  }
+  ctx.fill();
+  ctx.globalAlpha = 1;
+}
+
+/** A lump of coal with glowing cracks. While warning it flares up; while firing it is white-hot. */
+function drawCoal(ctx: CanvasRenderingContext2D, coal: Coal, tick: number): void {
+  if (coal.x + coal.radius * 3 < 0 || coal.x - coal.radius * 3 > WIDTH) return;
+  const r = coal.radius;
+  const warning = coal.phase === 'warning';
+  const firing = coal.phase === 'firing';
+  const pulse = 0.5 + 0.5 * Math.sin(tick * (warning ? 0.5 : 0.08) + coal.id);
+  const heat = firing ? 1 : warning ? coal.charge : 0;
+
+  ctx.save();
+  ctx.translate(coal.x, coal.y);
+
+  // Heat halo: three soft discs that grow and pulse faster as the coal is about to fire.
+  const haloR = r * (1.6 + 1.4 * heat + 0.4 * pulse * (warning ? 1 : 0.3));
+  ctx.fillStyle = firing ? PALETTE.amber : PALETTE.ember;
+  for (let i = 3; i >= 1; i--) {
+    ctx.globalAlpha = (0.08 + 0.2 * heat + 0.05 * pulse) * (4 - i) * 0.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, haloR * (i / 3), 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  // The lump: an irregular hexagon.
+  ctx.fillStyle = PALETTE.coal;
+  ctx.beginPath();
+  ctx.moveTo(-r, -r * 0.3);
+  ctx.lineTo(-r * 0.5, -r);
+  ctx.lineTo(r * 0.45, -r * 0.85);
+  ctx.lineTo(r, -r * 0.05);
+  ctx.lineTo(r * 0.6, r);
+  ctx.lineTo(-r * 0.55, r * 0.9);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#3A3A48';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Glowing cracks: ember-coloured, brighter with heat, white-hot while firing.
+  ctx.strokeStyle = firing ? PALETTE.snow : heat > 0.5 ? PALETTE.amber : PALETTE.ember;
+  ctx.lineWidth = 2 + heat * 1.5;
+  ctx.lineCap = 'round';
+  ctx.globalAlpha = 0.45 + 0.35 * pulse + 0.2 * heat;
+  ctx.beginPath();
+  ctx.moveTo(-r * 0.6, -r * 0.2);
+  ctx.lineTo(-r * 0.1, r * 0.1);
+  ctx.lineTo(r * 0.5, -r * 0.3);
+  ctx.moveTo(-r * 0.1, r * 0.1);
+  ctx.lineTo(r * 0.1, r * 0.65);
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+
+  // Sparks fly off while warning.
+  if (warning) {
+    ctx.fillStyle = PALETTE.amber;
+    for (let i = 0; i < 5; i++) {
+      const a = hash(i, coal.id, 7) * Math.PI * 2 + tick * 0.1;
+      const d = r * (1.2 + ((tick * 0.9 + i * 11) % 24) / 12);
+      ctx.globalAlpha = 0.9 - (d - r * 1.2) / (r * 2.4);
+      ctx.fillRect(Math.cos(a) * d - 1.5, Math.sin(a) * d - 1.5, 3, 3);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  ctx.restore();
+}
 function drawSled(ctx: CanvasRenderingContext2D, state: GameState): void {
   const s = state.sled;
   if (!s.active) return;
@@ -365,7 +504,7 @@ function drawTitle(ctx: CanvasRenderingContext2D): void {
   ctx.fillText('Press Space to fly', WIDTH / 2, HEIGHT / 2 + 20);
   ctx.fillStyle = PALETTE.muted;
   ctx.font = `18px ${FONT}`;
-  ctx.fillText('Collect presents. Mind the rooftops.', WIDTH / 2, HEIGHT / 2 + 62);
+  ctx.fillText('Collect presents. Mind the rooftops and the coals.', WIDTH / 2, HEIGHT / 2 + 62);
 }
 
 function drawPauseOverlay(ctx: CanvasRenderingContext2D): void {
@@ -391,5 +530,6 @@ function drawGameOver(ctx: CanvasRenderingContext2D, state: GameState): void {
   ctx.fillText(`Score: ${state.score}`, WIDTH / 2, HEIGHT / 2 + 14);
   ctx.fillStyle = PALETTE.muted;
   ctx.font = `20px ${FONT}`;
-  ctx.fillText('Press R to restart', WIDTH / 2, HEIGHT / 2 + 60);
+  if (state.gameoverReason) ctx.fillText(GAMEOVER_LINES[state.gameoverReason], WIDTH / 2, HEIGHT / 2 + 54);
+  ctx.fillText('Press R to restart', WIDTH / 2, HEIGHT / 2 + 88);
 }

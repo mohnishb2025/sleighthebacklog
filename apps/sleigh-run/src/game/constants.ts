@@ -50,6 +50,26 @@ export const STAR_MAX_SPEED = 2.6;
 export const STAR_BRIGHTNESS = 0.5;
 export const STAR_TWINKLE = 0.35;
 
+/** Lumps of coal floating in the air above the roofs. Touching one ends the run. */
+export const COAL_RADIUS = 14;
+/** Chance that a newly spawned roof gets a coal floating above it. */
+export const COAL_CHANCE = 0.5;
+/** Coals float between this y and COAL_ROOF_CLEARANCE above the roof top. */
+export const COAL_MIN_Y = 70;
+export const COAL_ROOF_CLEARANCE = 70;
+/**
+ * A coal waits a random time in this range (ms) before its next beam. The wait only counts down
+ * while it is on screen, and a coal crosses the screen in about 4 s, so most coals fire once on the way past.
+ */
+export const COAL_IDLE_MIN_MS = 900;
+export const COAL_IDLE_MAX_MS = 2800;
+/** Warning: the coal glows brighter and the beam line is previewed for this long before it fires. */
+export const COAL_WARN_MS = 900;
+/** The fire beam burns across the whole screen for this long. */
+export const COAL_FIRE_MS = 600;
+/** Half-height of the beam hazard: covers the solid flame with a little margin, so brushing close to it also ends the run. The flickering tongues and glow outside it are harmless. */
+export const FIRE_BEAM_HALF_H = 12;
+
 export const PALETTE = {
   night: '#0B1026',
   deep: '#141B3D',
@@ -58,4 +78,6 @@ export const PALETTE = {
   pine: '#2E8B57',
   red: '#E5484D',
   muted: '#8C95BA',
+  coal: '#23232E',
+  ember: '#FF6A1A',
 } as const;
