@@ -63,6 +63,7 @@ export function render(ctx: CanvasRenderingContext2D, state: GameState): void {
   for (const roof of state.roofs) drawRoof(ctx, roof);
   for (const present of state.presents) drawPresent(ctx, present, state.tick);
   drawSleigh(ctx, state);
+  drawSnow(ctx, state);
   drawHud(ctx, state);
   if (state.status === 'title') drawTitle(ctx);
   if (state.status === 'gameover') drawGameOver(ctx, state);
@@ -103,6 +104,19 @@ function drawSky(ctx: CanvasRenderingContext2D, state: GameState): void {
   ctx.beginPath();
   ctx.arc(mx + 16, my - 10, 34, 0, Math.PI * 2);
   ctx.fill();
+}
+
+function drawSnow(ctx: CanvasRenderingContext2D, state: GameState): void {
+  // One path for all flakes keeps this to a single fill call per frame.
+  ctx.fillStyle = PALETTE.snow;
+  ctx.globalAlpha = 0.85;
+  ctx.beginPath();
+  for (const f of state.fx.snow.flakes) {
+    ctx.moveTo(f.x + f.r, f.y);
+    ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+  }
+  ctx.fill();
+  ctx.globalAlpha = 1;
 }
 
 function drawFarHouses(ctx: CanvasRenderingContext2D, state: GameState): void {

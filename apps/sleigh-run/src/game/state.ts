@@ -1,5 +1,6 @@
 import { BASE_SPEED, PLAYER_START_Y, PLAYER_X } from './constants';
 import { seedToRngState } from './rng';
+import { createSnow } from './systems/snow';
 import { fillWorld } from './systems/spawn';
 
 export type GameStatus = 'title' | 'playing' | 'gameover';
@@ -43,8 +44,28 @@ export interface Settings {
   reducedMotion: boolean;
 }
 
-/** Visual effect state. Empty in the base game. */
-export type Fx = Record<string, never>;
+export interface SnowFlake {
+  x: number;
+  y: number;
+  /** Radius in px. */
+  r: number;
+  /** Fall speed in px/s. */
+  vy: number;
+  /** Side-to-side drift amplitude in px/s. */
+  sway: number;
+  phase: number;
+}
+
+export interface Snow {
+  /** Number of snow particles; always equals flakes.length. */
+  count: number;
+  flakes: SnowFlake[];
+}
+
+/** Visual effect state. */
+export interface Fx {
+  snow: Snow;
+}
 
 /** UI overlay state. */
 export interface Ui {
@@ -101,7 +122,7 @@ export function createInitialState(seed: number): GameState {
     roofs: [{ id: 0, x: -40, width: 560, height: 90, chimney: { offset: 380, width: 24, height: 30 } }],
     presents: [],
     settings: { reducedMotion: false },
-    fx: {},
+    fx: { snow: createSnow(seed) },
     ui: { overlay: null, buttons: [] },
   };
   return fillWorld(base);
