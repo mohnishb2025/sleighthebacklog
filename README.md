@@ -72,7 +72,7 @@ flowchart LR
 | Component | Code | What it does |
 | --- | --- | --- |
 | Sleigh Run | `apps/sleigh-run` | The game: Vite, TypeScript, Canvas 2D, deterministic fixed-step loop. With `?test=1` it exposes `window.__game`, the test API Krampus plays through ([TESTING.md](apps/sleigh-run/TESTING.md)). |
-| Workshop | `apps/workshop` | Next.js dashboard. Reads Board on the server with `@vercel/board` and shows the Nice List, the Workbench (bids, progress) and Krampus's Booth (latest verdict and GIF). `POST /api/wish` files a new build and playtest task pair. |
+| Workshop | `apps/workshop` | Next.js dashboard. Reads Board on the server with `@vercel/board`. Shows the Nice List, the Workbench (bids, progress, real cost), Krampus's Booth (latest verdict, GIF, vision note), the Elf Roster (gold, record, average build cost) and the metrics bar. `POST /api/wish` files a new build and playtest task pair, behind Vercel BotID and rate limits. |
 | Head Elf | `head-elf` | Orchestrator CLI. Watches for ready build tasks, runs the elf market, then runs the 13-step build pipeline with the winning elf. |
 | Elves | `head-elf/elves.json` | Three Factory droid profiles with different models and prices. They quote for work and build in a git worktree. |
 | Krampus | `krampus` | Playtester CLI. Watches for ready playtest tasks, has a droid write a Playwright playtest from the wish, plays the preview, posts the verdict, then merges or sends the toy back. |
@@ -205,11 +205,12 @@ flowchart TD
   claim -->|nothing| fallback["List ready playtests;<br/>take one whose build task is completed"]
   fallback -->|none| start
   fallback --> target[Read the build thread:<br/>preview URL, PR, attempt, elf's notes]
-  target -->|no preview| blocked[BLOCKED reply, release task]
+  target -->|no preview| blocked[BLOCKED reply, fail task]
   target --> sample["Sample state() from the preview<br/>(title screen + about 3 s of play)"]
   sample --> write[Krampus droid writes playtest.ts<br/>in a sealed workspace]
   write --> play[Run it in Chromium 960×540, ?test=1<br/>record frames into a GIF]
-  play --> verdict{Verdict}
+  play --> vision["Advisory vision check<br/>on 4 key frames"]
+  vision --> verdict{Verdict}
   verdict -->|PASS| mergeable{PR mergeable?}
   mergeable -->|yes| ship[Squash-merge, delete branch<br/>Shipped reply, complete playtest]
   mergeable -->|conflicts| back[Send back to merge main]
@@ -244,9 +245,14 @@ It may not run anything or read outside that folder. The rules in [`.factory/dro
 - **PASS:** every non-hostile assertion passed and the page logged no console errors.
 - **BROKEN:** any criterion assertion failed, or there was a console error.
 - **Hostile probes** (assertions named `Hostile: ...`, such as key spam or pausing mid-action) are reported but only count as warnings: "Krampus: PASS (2 hostile warnings)".
-- **BLOCKED:** the playtest could not run (no preview, preview protected, page did not load). The task is released.
+- **BLOCKED:** the playtest could not run (preview protected, page did not load). The task is released, and the loop waits a minute before looking again. If the build finished with no preview at all, the playtest is failed instead, because no preview will ever come.
+- **Vision check (advisory):** 4 stills from the replay, plus the wish, go to a vision-capable droid (`KRAMPUS_VISION_MODEL`, default `claude-sonnet-5`). It answers `{ visible, confidence, bug }`. The result is shown on the verdict and in the PR comment, but never changes PASS or BROKEN.
 
 **After the verdict:** it is posted on the build thread with the GIF attached and as a PR comment. A BROKEN toy gets a new attempt (up to 3) with Krampus's findings in the next elf's prompt. A PASS whose PR conflicts with `main` goes back for one more attempt even past the limit, because the conflict is not the elf's fault.
+
+**Gold and real cost:**
+- **Gold:** every elf starts with 100. Krampus settles the winning bid on each attempt: **+bid on PASS, −ceil(bid/2) on BROKEN**. A send-back for a merge conflict costs nothing. He posts a `payout` reply on the thread, and the dashboard rebuilds the ledger from awards and verdicts on Board.
+- **Real cost:** droid reports `factory_credits` on every run. Quotes, builds and playtests (vision check included) record them on their replies. The dashboard shows each toy's cost and each elf's average build cost next to its gold.
 
 Useful one-off commands:
 
@@ -281,6 +287,7 @@ Replies on a build thread carry `kind` labels that the dashboard turns into the 
 | `preview` | the winning elf | preview URL, PR URL, commit |
 | `verdict` | krampus | PASS / BROKEN / BLOCKED, assertions, GIF attachment |
 | `retry` | krampus | ids of the next attempt's pair |
+| `payout` | krampus | elf, bid, gold change, verdict |
 | `shipped` | krampus | production URL, merge commit |
 
 ---
@@ -475,6 +482,19 @@ Krampus only:
 | --- | --- | --- |
 | `KRAMPUS_MODEL` | `claude-opus-5-5` | Model that writes playtests (Factory). With AI Gateway use `anthropic/claude-opus-5.5`. |
 | `KRAMPUS_REASONING` | `medium` | Reasoning effort for that droid |
+| `KRAMPUS_VISION_MODEL` | `claude-sonnet-5` | Model for the advisory vision check; `off` skips it |
+
+Workshop (dashboard) only:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `WISH_LIMIT_PER_HOUR` | 6 | Wishes accepted per hour, counted from Board |
+| `WISH_LIMIT_PER_DAY` | 30 | Wishes accepted per day |
+| `WISH_LIMIT_PER_VISITOR` | 2 | Wishes per visitor (IP) per window |
+| `WISH_LIMIT_VISITOR_WINDOW_MIN` | 10 | That window, in minutes |
+| `WISHES_PAUSED` | unset | `1` closes the wish form |
+
+Every wish form POST must also pass Vercel BotID (basic), so scripts and `curl` get a 403. To file a wish from a terminal, use `pnpm head-elf wish ...` instead.
 | `VERCEL_AUTOMATION_BYPASS_SECRET` | from `krampus/.env` | Sent as `x-vercel-protection-bypass` to protected previews |
 
 Shared: the logins of the `vercel`, `gh` and `droid` CLIs, and `AI_GATEWAY_API_KEY` only if you use the gateway models.
