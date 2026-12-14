@@ -9,6 +9,7 @@
     "test": "pnpm -r test",
     "build": "pnpm -r build",
     "head-elf": "pnpm --silent --filter head-elf start",
-    "krampus": "pnpm --silent --filter krampus start"
+    "krampus": "pnpm --silent --filter krampus start",
+    "workshop": "pnpm --filter workshop dev"
   }
 }
