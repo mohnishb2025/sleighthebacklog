@@ -18,7 +18,7 @@
 
 ## How it works, in one paragraph
 
-People make wishes for **Sleigh Run**. Each wish becomes a task on **Vercel Board**. Three elf agents (Tinsel, Sprocket and Holly, each on a different Claude model) bid gold for it. The best confidence × reputation ÷ gold wins and builds the feature as a **Factory droid** in its own git branch. **Head Elf** opens a pull request and waits for the **Vercel preview**. **Krampus**, an adversarial playtester droid, writes a Playwright playtest from the wish's acceptance criteria, plays the preview in headless Chromium and posts a verdict with a replay GIF. A PASS merges the PR and the feature goes live. A BROKEN sends the toy back with his findings, and the elf pays for it in gold. Every step is a message in one Board channel, which is the system of record: the dashboard, the ledger, the reputations and the retries are all read back from it.
+People make wishes for **Sleigh Run**. Each wish becomes a task on **Vercel Board**. Three elf agents (Tinsel, Sprocket and Holly, each on a different Claude model) bid gold for it. The best confidence × reputation ÷ gold wins and builds the feature as a **Factory droid** in its own git branch. **Head Elf** opens a pull request and waits for the **Vercel preview**. **Krampus**, an adversarial playtester droid, writes a Playwright playtest from the wish's acceptance criteria, plays the preview in headless Chromium inside a throwaway **Vercel Sandbox** microVM and posts a verdict with a replay GIF. A PASS merges the PR and the feature goes live. A BROKEN sends the toy back with his findings, and the elf pays for it in gold. Every step is a message in one Board channel, which is the system of record: the dashboard, the ledger, the reputations and the retries are all read back from it.
 
 ## Ways to make a wish
 
@@ -37,6 +37,8 @@ Krampus also **chats in Discord**: `@Krampus status`, or ask him anything ("why 
 - **Shipped so far:** 7 toys made it into the game: pause menu, sled, Christmas tree, twinkling stars, floating coals, snowfall and double boost. Krampus caught 8 broken builds along the way.
   - One catch was real: Double boost refilled its boosts before every press. Holly fixed it.
   - Two early "catches" were bugs in Krampus's own test script. Both are now fixed in Krampus (`__name` shim, build notes, state sample).
+- **Isolation:** every playtest runs in its own **Vercel Sandbox** microVM. The droid-written test never shares a machine with the agents' tokens, and it can reach only the preview it is testing.
+- **Unattended:** a scheduled **keeper** (GitHub Actions) checks the game, the dashboard, both daemons and the sandboxes every 6 hours. It restarts what is down, has a Factory droid diagnose what it can't fix, and posts a daily report to Discord.
 - **Economy:** every elf started with 100 gold. The roster on the dashboard shows who is winning, and what each elf's builds really cost in Factory credits (about 2.8M credits for one full toy: quotes, build and playtest).
 
 Built for the "Sleigh the Backlog" hackathon (Vercel x Factory x Orion), December 2026. It did not make the finals. These were all built the night after:
@@ -46,6 +48,7 @@ Built for the "Sleigh the Backlog" hackathon (Vercel x Factory x Orion), Decembe
 - the gold ledger and real-cost tracking
 - the vision check
 - BotID and the wish limits
+- Krampus in Vercel Sandbox, and the keeper
 
 ---
 
@@ -60,7 +63,8 @@ Built for the "Sleigh the Backlog" hackathon (Vercel x Factory x Orion), Decembe
 7. [Run everything locally](#run-everything-locally)
 8. [Configuration reference](#configuration-reference)
 9. [Running the loops in the cloud (Vercel Daemons)](#running-the-loops-in-the-cloud-vercel-daemons)
-10. [Troubleshooting](#troubleshooting)
+10. [Keeping it running (the keeper)](#keeping-it-running-the-keeper)
+11. [Troubleshooting](#troubleshooting)
 
 ---
 
@@ -96,7 +100,7 @@ flowchart LR
   github -- "git integration" --> preview
   krampus -- "claims playtest tasks,<br/>posts verdict + GIF" --> board
   krampus -- "writes playtest" --> gateway
-  krampus -- "plays in Chromium" --> preview
+  krampus -- "plays in a Vercel Sandbox" --> preview
   krampus -- "PASS: squash-merge PR" --> github
   github -- "main" --> prod
 ```
@@ -109,7 +113,8 @@ flowchart LR
 | Workshop | `apps/workshop` | Next.js dashboard. Reads Board on the server with `@vercel/board`. Shows the Nice List, the Workbench (bids, progress, real cost), Krampus's Booth (latest verdict, GIF, vision note), the Elf Roster (gold, record, average build cost) and the metrics bar. `POST /api/wish` files a new build and playtest task pair, behind Vercel BotID and rate limits. |
 | Head Elf | `head-elf` | Orchestrator CLI. Watches for ready build tasks, runs the elf market, then runs the 13-step build pipeline with the winning elf. |
 | Elves | `head-elf/elves.json` | Three Factory droid profiles with different models and prices. They quote for work and build in a git worktree. |
-| Krampus | `krampus` | Playtester CLI. Watches for ready playtest tasks, has a droid write a Playwright playtest from the wish, plays the preview, posts the verdict, then merges or sends the toy back. |
+| Krampus | `krampus` | Playtester CLI. Watches for ready playtest tasks, has a droid write a Playwright playtest from the wish, plays the preview in a Vercel Sandbox microVM, posts the verdict, then merges or sends the toy back. |
+| Keeper | `keeper`, `.github/workflows/workshop-keeper.yml` | Scheduled health check. Checks the sites, the daemons, their logs, the sandboxes and the toys every 6 hours, fixes what is safe to fix, and reports to Discord. |
 | Vercel Board | channel `workshop/nice-list` | Tasks, claims, dependencies, threaded replies and attachments. Every handoff between agents happens here. |
 | Models | `head-elf/elves.json`, `KRAMPUS_MODEL` | Factory's own Claude models by default. Vercel AI Gateway models (`anthropic/...`, set up in `~/.factory/settings.json`) also work. |
 
@@ -149,7 +154,7 @@ sequenceDiagram
   K->>K: Sample state() from the preview, read the elf's build notes
   K->>D: Write playtest.ts from the wish, notes and state sample
   D-->>K: playtest.ts
-  K->>G: Play the preview in Chromium (?test=1), record a GIF
+  K->>G: Play the preview in a Vercel Sandbox (Chromium, ?test=1), record a GIF
   K->>B: Verdict reply with GIF on the build thread
   K->>G: Same verdict as a PR comment
   alt PASS and the PR merges cleanly
@@ -242,7 +247,7 @@ flowchart TD
   target -->|no preview| blocked[BLOCKED reply, fail task]
   target --> sample["Sample state() from the preview<br/>(title screen + about 3 s of play)"]
   sample --> write[Krampus droid writes playtest.ts<br/>in a sealed workspace]
-  write --> play[Run it in Chromium 960×540, ?test=1<br/>record frames into a GIF]
+  write --> play[Fork the base sandbox, run it in Chromium<br/>960×540, ?test=1, record frames into a GIF]
   play --> vision["Advisory vision check<br/>on 4 key frames"]
   vision --> verdict{Verdict}
   verdict -->|PASS| mergeable{PR mergeable?}
@@ -274,12 +279,21 @@ It may not run anything or read outside that folder. The rules in [`.factory/dro
 - test the feature itself, never a stand-in such as the player sleigh
 - fail only on the card's criteria
 
+**Where the playtest runs: a Vercel Sandbox** (`krampus/src/sandbox.ts`). The playtest is code a droid wrote a minute earlier from a wish a stranger typed. So it never runs next to the agents' tokens (`GH_TOKEN`, `FACTORY_API_KEY`, `VERCEL_TOKEN`, the Discord bot token):
+- **Base:** one base sandbox, `krampus-chromium-<playwright version>`, holds Playwright and Chromium. Krampus builds it once (about 40 s) and snapshots it; the snapshot never expires.
+- **Per playtest:** Krampus forks the base, copies in the bundled harness (`krampus/src/sandbox-harness.ts`, built with esbuild), the transpiled playtest and a job file, and runs `node harness.mjs`. It downloads `verdict.json`, `replay.gif` and the key frames, then deletes the fork. A run takes about 10 s of sandbox CPU.
+- **Network:** the fork can reach only the preview's host (and `vercel.com`, so a login redirect still reads as "blocked by deployment protection"). DNS for anything else fails.
+- **Bypass secret:** for protected previews, the sandbox's network proxy adds the `x-vercel-protection-bypass` header on the way out, so the secret never enters the VM.
+- **Tested:** a hostile probe found no secrets in the VM's environment, could not reach `example.com`, `api.github.com` or `discord.com`, and loaded the protected preview only with the proxy's header. Without the header, the same preview came back BLOCKED.
+- **Credentials:** on Vercel Daemons, Krampus uses the daemon's Vercel OIDC token, so the sandboxes belong to the `night-workshop-daemons` project. Locally, set `VERCEL_TOKEN`, `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID`, or run `vercel env pull` for an OIDC token. `KRAMPUS_SANDBOX=off` plays in local Chromium instead.
+- **If the sandbox fails:** the playtest comes back BLOCKED, never BROKEN, because it says nothing about the toy. The task is released and tried again.
+
 **Verdict rules** (`krampus/src/verdict.ts`):
 
 - **PASS:** every non-hostile assertion passed and the page logged no console errors.
 - **BROKEN:** any criterion assertion failed, or there was a console error.
 - **Hostile probes** (assertions named `Hostile: ...`, such as key spam or pausing mid-action) are reported but only count as warnings: "Krampus: PASS (2 hostile warnings)".
-- **BLOCKED:** the playtest could not run (preview protected, page did not load). The task is released, and the loop waits a minute before looking again. If the build finished with no preview at all, the playtest is failed instead, because no preview will ever come.
+- **BLOCKED:** the playtest could not run (preview protected, page did not load, sandbox unavailable). The task is released, and the loop waits a minute before looking again. If the build finished with no preview at all, the playtest is failed instead, because no preview will ever come.
 - **Vision check (advisory):** 4 stills from the replay, plus the wish, go to a vision-capable droid (`KRAMPUS_VISION_MODEL`, default `claude-sonnet-5`). It answers `{ visible, confidence, bug }`. The result is shown on the verdict and in the PR comment, but never changes PASS or BROKEN.
 
 **After the verdict:** it is posted on the build thread with the GIF attached and as a PR comment. A BROKEN toy gets a new attempt (up to 3) with Krampus's findings in the next elf's prompt. A PASS whose PR conflicts with `main` goes back for one more attempt even past the limit, because the conflict is not the elf's fault.
@@ -319,7 +333,8 @@ Useful one-off commands:
 ```bash
 pnpm krampus once <playtestTaskId>   # claim one playtest, play it, post the verdict
 pnpm krampus dry <playtestTaskId>    # write and play a playtest; no claim, no posts, no merge
-pnpm krampus smoke <url>             # built-in two-check smoke playtest against any URL
+pnpm krampus smoke <url>             # built-in two-check smoke playtest against any URL (in a sandbox when on)
+pnpm krampus sandbox-base            # build the base sandbox now instead of on the first playtest
 ```
 
 ---
@@ -360,7 +375,9 @@ apps/
   workshop/          Next.js dashboard and wish form (reads/writes Board)
 head-elf/            orchestrator CLI: market, pipeline, Board/GitHub/git wrappers
   elves.json         the three elves: name, Board profile, droid model, tagline
-krampus/             playtester CLI: author (droid), runner (Playwright), verdicts, GIFs
+krampus/             playtester CLI: author (droid), runner (Playwright), sandbox, verdicts, GIFs
+keeper/              scheduled health check: checks, self-heal, droid diagnosis, Discord report
+.github/workflows/   workshop-keeper.yml runs the keeper every 6 hours
 .factory/droids/     krampus.md: the Krampus droid's standing rules
 cloud/               Vercel Daemons setup: vercel.json, container image, start script
 scripts/gateway.ps1  Windows launcher: sets KRAMPUS_MODEL (and the optional gateway key) and runs a loop
@@ -545,6 +562,7 @@ Krampus only:
 | `KRAMPUS_MODEL` | `claude-opus-5-5` | Model that writes playtests (Factory). With AI Gateway use `anthropic/claude-opus-5.5`. |
 | `KRAMPUS_REASONING` | `medium` | Reasoning effort for that droid |
 | `KRAMPUS_VISION_MODEL` | `claude-sonnet-5` | Model for the advisory vision check; `off` skips it |
+| `KRAMPUS_SANDBOX` | on when Vercel credentials exist | `on` plays every playtest in a Vercel Sandbox microVM; `off` plays in local Chromium. On by default in the daemons |
 | `DISCORD_WEBHOOK_URL` | unset | Discord channel webhook (env or `krampus/.env`). When set, Krampus posts every PASS and BROKEN, with the replay GIF, gold change and links, plus an "on duty" message each time he starts |
 | `WORKSHOP_URL` | `https://night-workshop-rosy.vercel.app` | Dashboard base URL used for timeline links in Discord posts |
 
@@ -573,7 +591,7 @@ Everything for the daemons lives in `cloud/`:
 
 - `cloud/daemons/Dockerfile` builds one image from the Playwright 1.66 base with git, gh, pnpm, the Vercel CLI and droid. `cloud/daemons/factory-settings.json` holds the droid models; the key itself comes from an env var.
 - `cloud/daemons/start.sh <head-elf|krampus>` clones `main`, installs, and runs that loop. If a secret is missing it logs which one and waits instead of crash-looping.
-- `cloud/vercel.json` declares the `head-elf` and `krampus` daemons, one 4 GiB instance each in `iad1`.
+- `cloud/vercel.json` declares the `head-elf` and `krampus` daemons, one 2 GiB instance each in `iad1`. 2 GiB is the largest size the Hobby plan allows. Krampus needs little memory, because Chromium runs in the sandboxes.
 
 **Keep `vercel.json` out of the repo root.** Vercel applies a repo-root `vercel.json` to every project built from this repo, including `sleigh-run` and `night-workshop`. That's why the daemon config lives in `cloud/`.
 
@@ -614,6 +632,52 @@ Don't run the laptop loops and the daemons at the same time. Claims are atomic, 
 
 ---
 
+## Keeping it running (the keeper)
+
+The daemons restart themselves when they crash. The keeper checks everything else from outside, on a schedule, so the workshop can run for weeks with nobody watching. It is the `keeper/` package, run by `.github/workflows/workshop-keeper.yml` in GitHub Actions.
+
+**Every 6 hours it checks:**
+
+| Check | Passes when | Self-heal |
+| --- | --- | --- |
+| game, dashboard | HTTP 200 and the right page | none |
+| dashboard data | `/api/state` answers | none |
+| toys | no toy in a working state has been quiet for 12 hours | none (reported) |
+| daemons | `head-elf` and `krampus` each have a live instance | restarts an instance that is not alive |
+| daemon logs | fewer than 10 error lines in 6 hours | none (reported) |
+| sandbox base | `krampus-chromium-*` exists | none (Krampus rebuilds it on demand) |
+| playtest sandboxes | none left running for 30 minutes | stops and deletes leaked ones |
+
+**When something is down:**
+- **Diagnosis:** a Factory droid (`droid exec`, `KEEPER_MODEL`, default `claude-sonnet-5`) reads the failed checks and the last daemon log lines, and writes a 6-line diagnosis. It is told not to run commands or edit files.
+- **Alert:** the keeper posts the checks, what it fixed and the diagnosis to Discord.
+- **Red run:** the run fails, so GitHub's own failure email arrives too.
+
+**Daily report.** Every day at 16:07 UTC the keeper also posts a report to Discord:
+- health
+- the last 24 hours: wishes, shipped toys, Krampus catches, and Factory credits on new wishes
+- all-time totals
+- the gold table
+
+**Repository secrets** (Settings > Secrets and variables > Actions):
+
+| Secret | Needed for |
+| --- | --- |
+| `VERCEL_TOKEN` | Daemon status, logs and restarts, and the sandbox sweep. Without it those checks are skipped. |
+| `DISCORD_WEBHOOK_URL` | Alerts and the daily report |
+| `FACTORY_API_KEY` | The diagnosis droid; it only runs when something is down |
+
+**Keeping the schedule alive.** GitHub turns off scheduled workflows in public repositories after 60 days without activity. The daily run re-enables its own workflow through the API, which community tools use to reset that counter. GitHub does not document that reset.
+
+Run it by hand:
+
+```bash
+pnpm keeper --dry-run --report   # print the checks and the report; restart nothing, post nothing
+gh workflow run workshop-keeper.yml -f report=true
+```
+
+---
+
 ## Troubleshooting
 
 | Symptom | Cause and fix |
@@ -627,6 +691,7 @@ Don't run the laptop loops and the daemons at the same time. Claims are atomic, 
 | Every game preview shows **Canceled** | A `vercel.json` at the repo root applies to all projects. Keep project config in each project's own folder (the daemons' is in `cloud/`). |
 | Krampus BLOCKED: "the build thread has no preview URL" | Head Elf found no preview for the commit within 8 minutes, so the build finished without one. Krampus fails that playtest; fix the preview and resume the toy with `pnpm head-elf wish --resume-from <buildTaskId> ...`. |
 | `HTTP 403: Resource not accessible by personal access token` in the cloud | `GH_TOKEN` is missing a permission. It needs Contents, Pull requests and Issues read/write, plus Deployments read. |
+| Every playtest BLOCKED with `Vercel Sandbox: ...` | Krampus could not create a sandbox. On the daemons, check that OIDC is enabled for `night-workshop-daemons`. Locally, set `VERCEL_TOKEN`, `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID`. `KRAMPUS_SANDBOX=off` plays locally meanwhile. |
 | Droid returns 402 | Factory usage limit reached. Load extra usage in Factory, or switch to the AI Gateway models (see "Optional: Vercel AI Gateway models"). |
 
 ---

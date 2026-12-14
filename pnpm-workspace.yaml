@@ -2,3 +2,4 @@ packages:
   - apps/*
   - head-elf
   - krampus
+  - keeper

@@ -18,6 +18,7 @@ const KIND_LABEL: Record<TimelineEvent['kind'], string> = {
   shipped: 'Shipped',
   payout: 'Payout',
   retry: 'Retry',
+  closed: 'Closed',
   note: 'Note',
 };
 

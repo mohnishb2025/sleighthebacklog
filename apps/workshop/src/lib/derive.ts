@@ -2,7 +2,7 @@ import { firstUrl, isRecord, num, parseReply, parseWishText, str } from './parse
 import type { Wish } from './wish';
 
 export type ToyState = 'open' | 'bidding' | 'building' | 'playtest' | 'broken' | 'shipped' | 'blocked' | 'failed';
-export type ReplyKind = 'bid' | 'award' | 'progress' | 'preview' | 'verdict' | 'shipped' | 'payout' | 'retry';
+export type ReplyKind = 'bid' | 'award' | 'progress' | 'preview' | 'verdict' | 'shipped' | 'payout' | 'retry' | 'closed';
 
 /** Every elf starts with this much gold. */
 export const STARTING_GOLD = 100;
@@ -428,8 +428,12 @@ export function deriveToy(group: ToyGroup): ToyDetail {
   const verdictForLatest = latestVerdict && latestVerdict.at >= latestBuild.root.createdAt ? latestVerdict : null;
   const bidsOnLatest = ofKind('bid').some((r) => r.taskId === latestBuild.root.id);
 
+  // A person (or the keeper) closed the toy by hand, e.g. a duplicate whose PR was closed: it rests as failed.
+  const closed = ofKind('closed').at(-1) ?? null;
+
   let state: ToyState;
   if (shipped) state = 'shipped';
+  else if (closed) state = 'failed';
   else if (buildState === 'blocked' || playtestState === 'blocked') state = 'blocked';
   else if (verdictForLatest?.verdict === 'BROKEN' || playtestState === 'failed') state = 'broken';
   else if (buildState === 'completed' || verdictForLatest?.verdict === 'PASS') state = 'playtest';
@@ -438,7 +442,7 @@ export function deriveToy(group: ToyGroup): ToyDetail {
   else if (bidsOnLatest) state = 'bidding';
   else state = 'open';
 
-  const blockedReason = state === 'blocked' ? (latestBuild.root.task?.reason ?? latestPlaytest?.root.task?.reason ?? 'needs a human') : state === 'failed' ? (latestBuild.root.task?.reason ?? null) : null;
+  const blockedReason = state === 'blocked' ? (latestBuild.root.task?.reason ?? latestPlaytest?.root.task?.reason ?? 'needs a human') : state === 'failed' ? ((closed ? parseReply(closed.msg.text).headline : null) ?? latestBuild.root.task?.reason ?? null) : null;
 
   const roots = [...group.builds, ...group.playtests].map((b) => b.root);
   const timeline: TimelineEvent[] = [

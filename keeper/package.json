@@ -1,0 +1,21 @@
+{
+  "name": "keeper",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "Night Workshop keeper: checks the game, the dashboard, both daemons and the Krampus sandboxes on a schedule, fixes what it safely can, and reports to Discord.",
+  "scripts": {
+    "start": "tsx src/cli.ts",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@vercel/sandbox": "5.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "tsx": "^4.23.16",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

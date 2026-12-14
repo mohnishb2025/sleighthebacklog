@@ -10,7 +10,7 @@
       "entrypoint": "Dockerfile",
       "command": ["sh", "/app/start.sh", "head-elf"],
       "instances": { "iad1": 1 },
-      "resources": { "requests": { "memory": "4Gi" } },
+      "resources": { "requests": { "memory": "2Gi" } },
       "terminationGracePeriodSeconds": 60
     },
     "krampus": {
@@ -18,7 +18,7 @@
       "entrypoint": "Dockerfile",
       "command": ["sh", "/app/start.sh", "krampus"],
       "instances": { "iad1": 1 },
-      "resources": { "requests": { "memory": "4Gi" } },
+      "resources": { "requests": { "memory": "2Gi" } },
       "terminationGracePeriodSeconds": 60
     }
   }

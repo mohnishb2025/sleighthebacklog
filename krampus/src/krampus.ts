@@ -12,6 +12,7 @@ import { errorMessage, isRecord, oneLine, sleep } from '../../head-elf/src/util.
 import { loadPlaytest, writePlaytest } from './author.ts';
 import { latestPreview } from './preview.ts';
 import { runPlaytest } from './runner.ts';
+import { asVerdict, playInSandbox, SAMPLE_STATE_PLAYTEST, type SandboxMode } from './sandbox.ts';
 import { runVisionCheck } from './vision.ts';
 import { onDutyMessage, postToDiscord, verdictMessage } from './discord.ts';
 import { issueDescription, type Linear, type Step } from '../../head-elf/src/linear.ts';
@@ -44,6 +45,8 @@ export interface KrampusConfig {
   discordWebhookUrl?: string;
   /** The public dashboard, for links in Discord posts. */
   workshopUrl: string;
+  /** `on` plays every playtest in a Vercel Sandbox microVM; `off` plays it in Chromium on this machine. */
+  sandbox?: SandboxMode;
 }
 
 export interface Deps {
@@ -112,9 +115,23 @@ function compactState(_key: string, value: unknown): unknown {
 }
 
 /** Real `state()` from the preview at the title screen and after about 3 s of play, as JSON; null if it cannot be read. */
-export async function sampleState(previewUrl: string, outDir: string, bypassSecret?: string): Promise<string | null> {
+export async function sampleState(previewUrl: string, outDir: string, bypassSecret?: string, sandbox: SandboxMode = 'off'): Promise<string | null> {
   let sample: unknown = null;
   try {
+    if (sandbox === 'on') {
+      const result = await playInSandbox({
+        previewUrl,
+        prUrl: null,
+        source: SAMPLE_STATE_PLAYTEST,
+        outDir,
+        bypassSecret,
+        timeoutMs: 30_000,
+        log: (msg) => log(PROFILE, msg),
+      });
+      if (result.verdict === 'BLOCKED') logError(PROFILE, `could not sample state from ${previewUrl}: ${result.reason ?? 'blocked'}`);
+      sample = result.sample ?? null;
+      return sample ? JSON.stringify(sample, compactState, 2) : null;
+    }
     await runPlaytest({
       previewUrl,
       prUrl: null,
@@ -331,6 +348,27 @@ async function addVision(deps: Deps, v: Verdict, wish: Wish, workDir: string, sc
   }
 }
 
+/**
+ * Plays the droid's playtest file against the preview: in a Vercel Sandbox when `config.sandbox` is on (the
+ * droid's code never runs next to Krampus's tokens), otherwise in Chromium on this machine.
+ */
+async function playFile(config: KrampusConfig, t: { previewUrl: string; prUrl: string | null }, file: string, outDir: string, scope: string): Promise<Verdict> {
+  if (config.sandbox === 'on') {
+    log(scope, `playing ${t.previewUrl} in a Vercel Sandbox`);
+    const result = await playInSandbox({
+      previewUrl: t.previewUrl,
+      prUrl: t.prUrl,
+      source: fs.readFileSync(file, 'utf8'),
+      outDir,
+      bypassSecret: config.bypassSecret,
+      log: (msg) => log(scope, msg),
+    });
+    return asVerdict(result);
+  }
+  log(scope, `playing ${t.previewUrl}`);
+  return runPlaytest({ previewUrl: t.previewUrl, prUrl: t.prUrl, playtest: await loadPlaytest(file), outDir, bypassSecret: config.bypassSecret });
+}
+
 /** Writes and runs a playtest for a task without claiming, posting, merging or retrying. */
 export async function dryRun(deps: Deps, playtestTaskId: string): Promise<Verdict | { blocked: string }> {
   const { board, config } = deps;
@@ -339,7 +377,7 @@ export async function dryRun(deps: Deps, playtestTaskId: string): Promise<Verdic
   const id = `dry-${shortId(playtestTaskId)}`;
   const scope = `${PROFILE} ${id}`;
   log(scope, 'sampling state() from the preview');
-  const stateSample = await sampleState(t.previewUrl, path.join(config.outputRoot, id, 'state-sample'), config.bypassSecret);
+  const stateSample = await sampleState(t.previewUrl, path.join(config.outputRoot, id, 'state-sample'), config.bypassSecret, config.sandbox);
   log(scope, 'writing the playtest with the Krampus droid');
   const { file } = await writePlaytest(deps.exec, {
     droidPath: config.droidPath,
@@ -352,9 +390,8 @@ export async function dryRun(deps: Deps, playtestTaskId: string): Promise<Verdic
     droidFile: config.droidFile,
     timeoutMs: config.droidTimeoutMs,
   });
-  log(scope, `playing ${t.previewUrl}`);
   const outDir = path.join(config.outputRoot, id);
-  const v = await runPlaytest({ previewUrl: t.previewUrl, prUrl: t.prUrl, playtest: await loadPlaytest(file), outDir, bypassSecret: config.bypassSecret });
+  const v = await playFile(config, { previewUrl: t.previewUrl, prUrl: t.prUrl }, file, outDir, scope);
   await addVision(deps, v, t.wish, path.join(config.workspaceRoot, `${id}-vision`), scope);
   fs.mkdirSync(outDir, { recursive: true });
   fs.writeFileSync(path.join(outDir, 'verdict.json'), JSON.stringify(v, null, 2));
@@ -396,7 +433,7 @@ export async function playOnce(deps: Deps, playtestTaskId: string, opts: { alrea
     const id = shortId(playtestTaskId);
     const workspaceDir = path.join(config.workspaceRoot, id);
     log(scope, 'sampling state() from the preview');
-    const stateSample = await sampleState(t.previewUrl, path.join(config.outputRoot, id, 'state-sample'), config.bypassSecret);
+    const stateSample = await sampleState(t.previewUrl, path.join(config.outputRoot, id, 'state-sample'), config.bypassSecret, config.sandbox);
     log(scope, 'writing the playtest with the Krampus droid');
     const { file, credits } = await writePlaytest(deps.exec, {
       droidPath: config.droidPath,
@@ -409,10 +446,8 @@ export async function playOnce(deps: Deps, playtestTaskId: string, opts: { alrea
       droidFile: config.droidFile,
       timeoutMs: config.droidTimeoutMs,
     });
-    const playtest = await loadPlaytest(file);
-    log(scope, `playing ${t.previewUrl}`);
     const outDir = path.join(config.outputRoot, id);
-    const v = await runPlaytest({ previewUrl: t.previewUrl, prUrl: t.prUrl, playtest, outDir, bypassSecret: config.bypassSecret });
+    const v = await playFile(config, { previewUrl: t.previewUrl, prUrl: t.prUrl }, file, outDir, scope);
     const visionCredits = await addVision(deps, v, t.wish, path.join(config.workspaceRoot, `${id}-vision`), scope);
     fs.mkdirSync(outDir, { recursive: true });
     fs.writeFileSync(path.join(outDir, 'verdict.json'), JSON.stringify(v, null, 2));

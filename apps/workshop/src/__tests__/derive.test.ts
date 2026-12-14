@@ -86,6 +86,13 @@ describe('deriveToy', () => {
     const [g] = groupToys([failed, playtest]);
     expect(deriveToy(g!)).toMatchObject({ state: 'failed', blockedReason: 'push timed out' });
   });
+
+  it('failed: a closed reply retires a toy whose build completed but will never ship', () => {
+    const [first, p1, b2, p2] = shippedToy as [TaskBundle, TaskBundle, TaskBundle, TaskBundle];
+    const closedReply = { ...first.replies[0]!, id: 'msg_closed', text: 'Closed: duplicate of a toy that shipped', labels: { kind: 'closed', toy: B } };
+    const [g] = groupToys([{ ...first, replies: [...first.replies.slice(0, 5), closedReply] }, p1, b2, { ...p2, replies: [] }]);
+    expect(deriveToy(g!)).toMatchObject({ state: 'failed', blockedReason: 'Closed: duplicate of a toy that shipped' });
+  });
 });
 
 describe('computeMetrics', () => {

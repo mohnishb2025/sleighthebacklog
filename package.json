@@ -10,6 +10,7 @@
     "build": "pnpm -r build",
     "head-elf": "pnpm --silent --filter head-elf start",
     "krampus": "pnpm --silent --filter krampus start",
-    "workshop": "pnpm --filter workshop dev"
+    "workshop": "pnpm --filter workshop dev",
+    "keeper": "pnpm --silent --filter keeper start"
   }
 }

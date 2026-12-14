@@ -48,6 +48,9 @@ export HEAD_ELF_WORKTREE_ROOT=/work/night-workshop-wt
 export HEAD_ELF_DROID_PATH=/usr/local/bin/droid
 export HEAD_ELF_BOARD_SCOPE="${HEAD_ELF_BOARD_SCOPE:-mohnishs-projects-98a26d2d}"
 export KRAMPUS_MODEL="${KRAMPUS_MODEL:-claude-opus-5-5}"
+# Krampus plays every playtest in a Vercel Sandbox microVM (credentials: the daemon's Vercel OIDC token).
+# KRAMPUS_SANDBOX=off falls back to the Chromium in this image.
+export KRAMPUS_SANDBOX="${KRAMPUS_SANDBOX:-on}"
 
 echo "[start] $ROLE: starting the loop"
 cd "$REPO/$ROLE"

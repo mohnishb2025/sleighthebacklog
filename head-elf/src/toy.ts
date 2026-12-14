@@ -10,7 +10,8 @@ export interface Wish {
   skill: Skill;
 }
 
-export type ReplyKind = 'bid' | 'award' | 'progress' | 'preview' | 'verdict' | 'shipped' | 'payout' | 'retry';
+/** `closed` marks a toy that will not ship (a duplicate, a withdrawn wish); the dashboard shows it as failed. */
+export type ReplyKind = 'bid' | 'award' | 'progress' | 'preview' | 'verdict' | 'shipped' | 'payout' | 'retry' | 'closed';
 
 /** Board's message text limit. */
 export const MAX_TEXT = 10_000;

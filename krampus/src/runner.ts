@@ -19,6 +19,8 @@ export interface RunOptions {
   outDir: string;
   bypassSecret?: string;
   timeoutMs?: number;
+  /** Accept the TLS certificate of a proxy in front of the preview (the Vercel Sandbox network proxy). */
+  ignoreHttpsErrors?: boolean;
 }
 
 export const VIEWPORT = { width: 960, height: 540 };
@@ -145,6 +147,7 @@ export async function runPlaytest(opts: RunOptions): Promise<Verdict> {
   try {
     const context = await browser.newContext({
       viewport: VIEWPORT,
+      ...(opts.ignoreHttpsErrors ? { ignoreHTTPSErrors: true } : {}),
       ...(opts.bypassSecret
         ? { extraHTTPHeaders: { 'x-vercel-protection-bypass': opts.bypassSecret, 'x-vercel-set-bypass-cookie': 'true' } }
         : {}),

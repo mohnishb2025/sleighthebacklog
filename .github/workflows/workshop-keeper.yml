@@ -1,0 +1,77 @@
+# Keeps the Night Workshop running without anyone watching.
+# Every 6 hours: check the game, the dashboard, both Vercel Daemons, their logs, the Krampus sandboxes and the toys;
+# restart a daemon instance that is not alive and stop playtest sandboxes left running. When something is down, a
+# Factory droid reads the checks and logs and writes a short diagnosis, and the keeper posts an alert to Discord.
+# Once a day (16:07 UTC, 8:07 in California) it also posts the daily report to Discord.
+#
+# Repository secrets (Settings > Secrets and variables > Actions):
+#   VERCEL_TOKEN         required: reads daemon status and logs, restarts instances, lists sandboxes
+#   DISCORD_WEBHOOK_URL  optional: where alerts and the daily report go
+#   FACTORY_API_KEY      optional: the diagnosis droid (runs only when something is down)
+name: Workshop keeper
+
+on:
+  schedule:
+    - cron: '23 */6 * * *'
+    - cron: '7 16 * * *'
+  workflow_dispatch:
+    inputs:
+      report:
+        description: Post the daily report to Discord too
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  # Only for the keepalive step below.
+  actions: write
+
+concurrency:
+  group: workshop-keeper
+  cancel-in-progress: false
+
+jobs:
+  keep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      VERCEL_ORG_ID: team_XsTTKGtNr1gjoOcRGBNq3ibC
+      VERCEL_PROJECT_ID: prj_ngOFsnu0pyC14IjxLr9PYIc7HbN2
+      DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+      FACTORY_API_KEY: ${{ secrets.FACTORY_API_KEY }}
+      REPORT: ${{ github.event.schedule == '7 16 * * *' || inputs.report == true }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install the keeper
+        run: pnpm install --frozen-lockfile --filter keeper...
+
+      - name: Install the Vercel CLI
+        run: npm install -g vercel@69.1.0
+
+      - name: Install the Factory droid CLI
+        if: env.FACTORY_API_KEY != ''
+        run: |
+          curl -fsSL https://app.factory.ai/cli | sh
+          DROID="$(command -v droid || find "$HOME" -maxdepth 4 -type f -name droid -perm -u+x 2>/dev/null | head -n 1)"
+          if [ -n "$DROID" ]; then echo "KEEPER_DROID_PATH=$DROID" >> "$GITHUB_ENV"; else echo "droid not found after install; diagnosis will be skipped"; fi
+
+      - name: Check, fix and report
+        run: pnpm keeper ${{ env.REPORT == 'true' && '--report' || '' }}
+
+      # GitHub turns off scheduled workflows in a public repository after 60 days without repository activity.
+      # Re-enabling the workflow through the API once a day resets that counter (the approach community tools such as
+      # gh-workflow-immortality use; GitHub's docs do not promise it).
+      - name: Keep this schedule alive
+        if: always() && github.event.schedule == '7 16 * * *'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/workshop-keeper.yml/enable"
