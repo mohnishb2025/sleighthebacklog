@@ -1,2 +1,2 @@
-daemons/*.sh text eol=lf
-daemons/Dockerfile text eol=lf
+cloud/daemons/*.sh text eol=lf
+cloud/daemons/Dockerfile text eol=lf

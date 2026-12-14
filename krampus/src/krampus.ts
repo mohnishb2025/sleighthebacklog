@@ -18,6 +18,8 @@ export const KRAMPUS_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.
 export const REPO_ROOT = path.resolve(KRAMPUS_ROOT, '..');
 export const PROFILE = 'krampus';
 export const PRODUCTION_URL = 'https://sleigh-run-chi.vercel.app';
+/** Pause after a BLOCKED playtest before the loop looks for work again. */
+const BLOCKED_BACKOFF_MS = 60_000;
 
 export interface KrampusConfig {
   channel: string;
@@ -262,9 +264,11 @@ export async function playOnce(deps: Deps, playtestTaskId: string, opts: { alrea
   let finished = false;
   try {
     if (!t.previewUrl) {
+      // The build task is finished, so its thread will never get a preview. Releasing the task would only let the
+      // loop claim it again at once; fail it so a person can resume the toy.
       const reason = 'the build thread has no preview URL';
       await say(deps, t.buildTaskId, 'verdict', t.toyId, `Krampus: BLOCKED - ${reason}`, { verdict: 'BLOCKED', reason, prUrl: t.prUrl });
-      await board.release(playtestTaskId, { as: PROFILE });
+      await board.fail(playtestTaskId, `BLOCKED: ${reason}`, { as: PROFILE });
       finished = true;
       return { status: 'blocked', reason };
     }
@@ -349,6 +353,8 @@ export async function runLoop(deps: Deps, signal: AbortSignal): Promise<void> {
       if (task) {
         const outcome = await playOnce(deps, task.id, { alreadyClaimed: true });
         log(PROFILE, `${task.id}: ${outcome.status}`);
+        // A released BLOCKED task is ready again at once; wait before looking so it is not replayed every few seconds.
+        if (outcome.status === 'blocked') await sleep(BLOCKED_BACKOFF_MS, signal).catch(() => undefined);
         continue;
       }
       // `claim --ready` can answer nothing_ready while the list shows ready playtests (seen for wishes made in the
@@ -368,6 +374,7 @@ export async function runLoop(deps: Deps, signal: AbortSignal): Promise<void> {
       if (next) {
         const outcome = await playOnce(deps, next.id);
         log(PROFILE, `${next.id}: ${outcome.status}`);
+        if (outcome.status === 'blocked') await sleep(BLOCKED_BACKOFF_MS, signal).catch(() => undefined);
         continue;
       }
     } catch (err) {

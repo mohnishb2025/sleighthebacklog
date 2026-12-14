@@ -4,7 +4,6 @@
   "installCommand": "echo no install needed",
   "buildCommand": "echo no build needed",
   "outputDirectory": "daemons-home",
-  "ignoreCommand": "git diff --quiet ${VERCEL_GIT_PREVIOUS_SHA:-HEAD^} HEAD -- vercel.json daemons daemons-home head-elf krampus .factory",
   "daemons": {
     "head-elf": {
       "root": "daemons/",
