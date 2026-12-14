@@ -1,4 +1,4 @@
-import { BASE_SPEED, PLAYER_START_Y, PLAYER_X } from './constants';
+import { BASE_SPEED, PALETTE, PLAYER_START_Y, PLAYER_X, TREE_HEIGHT, TREE_WIDTH } from './constants';
 import { seedToRngState } from './rng';
 import { fillWorld } from './systems/spawn';
 
@@ -21,6 +21,17 @@ export interface Chimney {
   height: number;
 }
 
+/** A Christmas tree planted on a roof; its base sits on the roof top (HEIGHT - roof.height). */
+export interface Tree {
+  /** Distance from the roof's left edge to the tree's left edge. */
+  offset: number;
+  width: number;
+  /** Trunk base to tip, px. */
+  height: number;
+  /** Foliage colour, a green. */
+  color: string;
+}
+
 export interface Roof {
   id: number;
   /** Left edge. */
@@ -30,6 +41,8 @@ export interface Roof {
   height: number;
   /** Visual only for now. */
   chimney: Chimney | null;
+  /** Christmas tree standing on this roof, or null. */
+  tree: Tree | null;
 }
 
 export interface Present {
@@ -98,7 +111,13 @@ export function createInitialState(seed: number): GameState {
     nextId: 1,
     player: { x: PLAYER_X, y: PLAYER_START_Y, vy: 0, cooldownMs: 0 },
     // A long, low first roof under the sleigh so every run starts fair.
-    roofs: [{ id: 0, x: -40, width: 560, height: 90, chimney: { offset: 380, width: 24, height: 30 } }],
+    roofs: [
+      {
+        id: 0, x: -40, width: 560, height: 90,
+        chimney: { offset: 380, width: 24, height: 30 },
+        tree: { offset: 270, width: TREE_WIDTH, height: TREE_HEIGHT, color: PALETTE.pine },
+      },
+    ],
     presents: [],
     settings: { reducedMotion: false },
     fx: {},

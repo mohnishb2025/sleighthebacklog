@@ -1,5 +1,5 @@
 import type { StepInput } from '../actions';
-import { HEIGHT, WIDTH } from '../constants';
+import { HEIGHT, PALETTE, TREE_HEIGHT, TREE_WIDTH, WIDTH } from '../constants';
 import { createRng } from '../rng';
 import type { GameState, Present, Roof } from '../state';
 
@@ -63,7 +63,18 @@ export function fillWorld(state: GameState): GameState {
       presents.push({ id: nextId++, x: lastRight + gap / 2, y: Math.round(rng.range(PRESENT_TOP, lowest)) });
     }
 
-    const roof: Roof = { id: nextId++, x, width, height, chimney };
+    const id = nextId++;
+    // Derived from the id, not the PRNG, so trees do not shift the roof layout for a seed.
+    const tree =
+      chimney === null && id % 3 === 0
+        ? {
+            offset: Math.round((width - TREE_WIDTH) / 2),
+            width: TREE_WIDTH,
+            height: TREE_HEIGHT,
+            color: PALETTE.pine,
+          }
+        : null;
+    const roof: Roof = { id, x, width, height, chimney, tree };
     roofs.push(roof);
     lastRight = x + width;
     lastHeight = height;

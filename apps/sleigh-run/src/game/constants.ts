@@ -23,6 +23,10 @@ export const MAX_SPEED = 460;
 /** Presents are squares of this size, centred on present.x / present.y. */
 export const PRESENT_SIZE = 24;
 
+/** Christmas tree planted on a roof. */
+export const TREE_WIDTH = 52;
+export const TREE_HEIGHT = 80;
+
 export const PALETTE = {
   night: '#0B1026',
   deep: '#141B3D',

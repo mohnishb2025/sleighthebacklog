@@ -1,6 +1,6 @@
 import { HEIGHT, PALETTE, PLAYER_HALF_W, PRESENT_SIZE, WIDTH } from '../constants';
 import { createRng } from '../rng';
-import type { GameState, Present, Roof } from '../state';
+import type { GameState, Present, Roof, Tree } from '../state';
 
 interface Star {
   x: number;
@@ -146,6 +146,8 @@ function drawRoof(ctx: CanvasRenderingContext2D, roof: Roof): void {
     ctx.fillRect(x + c.offset - 3, top - c.height - 5, c.width + 6, 6);
   }
 
+  if (roof.tree) drawTree(ctx, roof.tree, x + roof.tree.offset, top);
+
   ctx.fillStyle = PALETTE.deep;
   ctx.fillRect(x, top, roof.width, roof.height);
   ctx.strokeStyle = '#2A3366';
@@ -179,6 +181,38 @@ function drawRoof(ctx: CanvasRenderingContext2D, roof: Roof): void {
       }
     }
   }
+}
+
+function drawTree(ctx: CanvasRenderingContext2D, tree: Tree, left: number, baseY: number): void {
+  const { width: w, height: h } = tree;
+  const cx = left + w / 2;
+  const trunkH = h * 0.14;
+
+  ctx.fillStyle = '#6B4423';
+  ctx.fillRect(cx - w * 0.07, baseY - trunkH, w * 0.14, trunkH + 1);
+
+  // Three stacked tiers, widest at the bottom.
+  ctx.fillStyle = tree.color;
+  const tierH = (h - trunkH) * 0.5;
+  for (let i = 0; i < 3; i++) {
+    const bottom = baseY - trunkH - i * tierH * 0.65;
+    const half = (w / 2) * (1 - i * 0.28);
+    ctx.beginPath();
+    ctx.moveTo(cx - half, bottom);
+    ctx.lineTo(cx, bottom - tierH);
+    ctx.lineTo(cx + half, bottom);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  ctx.fillStyle = PALETTE.red;
+  ctx.fillRect(cx - 9, baseY - trunkH - 7, 5, 5);
+  ctx.fillStyle = PALETTE.amber;
+  ctx.fillRect(cx + 5, baseY - trunkH - 20, 5, 5);
+  ctx.fillRect(cx - 3, baseY - h * 0.62, 5, 5);
+  ctx.beginPath();
+  ctx.arc(cx, baseY - h + 1, 4, 0, Math.PI * 2);
+  ctx.fill();
 }
 
 function drawPresent(ctx: CanvasRenderingContext2D, present: Present, tick: number): void {
