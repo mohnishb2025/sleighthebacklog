@@ -1,6 +1,7 @@
 import { BASE_SPEED, GROUND_Y, PLAYER_START_Y, PLAYER_X } from './constants';
 import { seedToRngState } from './rng';
 import { launchSled } from './systems/sled';
+import { createSnow } from './systems/snow';
 import { fillWorld } from './systems/spawn';
 import { createStars } from './systems/stars';
 
@@ -63,6 +64,24 @@ export interface Settings {
   reducedMotion: boolean;
 }
 
+export interface SnowFlake {
+  x: number;
+  y: number;
+  /** Radius in px. */
+  r: number;
+  /** Fall speed in px/s. */
+  vy: number;
+  /** Side-to-side drift amplitude in px/s. */
+  sway: number;
+  phase: number;
+}
+
+export interface Snow {
+  /** Number of snow particles; always equals flakes.length. */
+  count: number;
+  flakes: SnowFlake[];
+}
+
 export type CoalPhase = 'idle' | 'warning' | 'firing';
 
 /** A lump of coal floating in the sky above a roof. Touching it ends the run; now and then it fires a beam across the screen. */
@@ -121,6 +140,7 @@ export interface Star {
 
 /** Visual effect state. */
 export interface Fx {
+  snow: Snow;
   /** The star field. Twinkles on every screen; only a game pause freezes it. */
   stars: Star[];
 }
@@ -200,7 +220,7 @@ export function createInitialState(seed: number): GameState {
     gameoverReason: null,
     settings: { reducedMotion: false },
     sled: launchSled(seed, 1),
-    fx: { stars: createStars(seed) },
+    fx: { snow: createSnow(seed), stars: createStars(seed) },
     ui: { overlay: null, buttons: [] },
   };
   return fillWorld(base);

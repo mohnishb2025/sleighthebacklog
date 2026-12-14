@@ -5,6 +5,7 @@ import { collisions } from './systems/collisions';
 import { movement } from './systems/movement';
 import { score } from './systems/score';
 import { sled } from './systems/sled';
+import { snow } from './systems/snow';
 import { spawn } from './systems/spawn';
 import { stars } from './systems/stars';
 
@@ -52,5 +53,6 @@ export function update(state: GameState, input: StepInput, dt: number): GameStat
   next = score(next, input, dt);
   next = collisions(next, input, dt);
   next = sled(next, input, dt);
+  next = snow(next, input, dt);
   return next;
 }

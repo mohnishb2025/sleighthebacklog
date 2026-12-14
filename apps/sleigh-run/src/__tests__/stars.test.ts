@@ -198,12 +198,13 @@ describe('twinkling stars', () => {
   });
 
   it('twinkles at the same rate on every screen', () => {
+    // Scoped to fx.stars: fx.snow only drifts while playing, so it is not screen-independent.
     const title = createInitialState(6);
-    const expected = twinkle(title, 45).fx;
-    expect(stepN(title, 45).fx).toEqual(expected);
+    const expected = twinkle(title, 45).fx.stars;
+    expect(stepN(title, 45).fx.stars).toEqual(expected);
     // The step that starts the run twinkles exactly once, like any other step.
-    expect(stepN(step(title, pressing('flap')), 44).fx).toEqual(expected);
-    expect(stepN({ ...title, status: 'gameover' }, 45).fx).toEqual(expected);
+    expect(stepN(step(title, pressing('flap')), 44).fx.stars).toEqual(expected);
+    expect(stepN({ ...title, status: 'gameover' }, 45).fx.stars).toEqual(expected);
   });
 
   it('freezes while game-paused and carries on after resuming', () => {
@@ -215,7 +216,8 @@ describe('twinkling stars', () => {
 
     const resumed = step(paused, pressing('pause'));
     expect(resumed.paused).toBe(false);
-    expect(resumed.fx).toEqual(twinkle(running).fx);
+    // Scoped to fx.stars: fx.snow also moved one step while resumed, unlike twinkle() alone.
+    expect(resumed.fx.stars).toEqual(twinkle(running).fx.stars);
   });
 
   it('restart brings back the starting sky', () => {
