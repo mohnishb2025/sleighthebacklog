@@ -141,6 +141,9 @@ export async function runPlaytest(opts: RunOptions): Promise<Verdict> {
         ? { extraHTTPHeaders: { 'x-vercel-protection-bypass': opts.bypassSecret, 'x-vercel-set-bypass-cookie': 'true' } }
         : {}),
     });
+    // tsx/esbuild wraps named functions in __name(...); functions sent to page.evaluate carry that call into the
+    // browser, where __name does not exist. A no-op shim keeps playtests from failing on Krampus's own script.
+    await context.addInitScript({ content: 'globalThis.__name = globalThis.__name || ((fn) => fn);' });
     const page = await context.newPage();
     page.on('console', (msg) => {
       if (msg.type() === 'error') consoleErrors.push(oneLine(redact(msg.text()), 500));

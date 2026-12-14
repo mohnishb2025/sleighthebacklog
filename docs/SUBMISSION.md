@@ -26,6 +26,7 @@ Night Workshop is a software factory that clears a game's backlog while you slee
 
 ## Links
 
+- Workshop dashboard (live, reads Vercel Board): https://night-workshop-rosy.vercel.app
 - Live game: https://sleigh-run-chi.vercel.app
 - Code: https://github.com/mohnishb2025/sleighthebacklog
 - Example toy PR (Pause menu, approved by Krampus): https://github.com/mohnishb2025/sleighthebacklog/pull/1
