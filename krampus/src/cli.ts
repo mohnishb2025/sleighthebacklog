@@ -6,6 +6,7 @@ import { exec } from '../../head-elf/src/exec.ts';
 import { logError } from '../../head-elf/src/log.ts';
 import { errorMessage } from '../../head-elf/src/util.ts';
 import { DEFAULT_WORKSHOP_URL } from './discord.ts';
+import { startChatBot } from './discord-bot.ts';
 import { bypassSecret, secretFrom } from './env.ts';
 import { KRAMPUS_ROOT, REPO_ROOT, dryRun, playOnce, runLoop, type Deps, type KrampusConfig } from './krampus.ts';
 import { runPlaytest } from './runner.ts';
@@ -87,7 +88,27 @@ async function main(argv: string[]): Promise<number> {
     const controller = new AbortController();
     process.once('SIGINT', () => controller.abort());
     process.once('SIGTERM', () => controller.abort());
-    await runLoop(deps(), controller.signal);
+    const d = deps();
+    // Krampus in Discord chat, when a bot token is set; it runs beside the playtest loop and never stops it.
+    const token = secretFrom('DISCORD_BOT_TOKEN', path.join(KRAMPUS_ROOT, '.env'));
+    const bot = token
+      ? startChatBot({
+          token,
+          channelId: process.env.DISCORD_CHANNEL_ID?.trim() || undefined,
+          workshopUrl: d.config.workshopUrl,
+          droidPath: d.config.droidPath,
+          model: process.env.KRAMPUS_CHAT_MODEL?.trim() || 'claude-sonnet-5',
+          workspaceRoot: d.config.workspaceRoot,
+          board: d.board,
+          boardChannel: d.config.channel,
+          exec,
+        })
+      : null;
+    try {
+      await runLoop(d, controller.signal);
+    } finally {
+      await bot?.stop();
+    }
     return 0;
   }
   throw new Error(`unknown command "${cmd}" (try --help)`);

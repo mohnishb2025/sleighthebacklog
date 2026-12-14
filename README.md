@@ -250,6 +250,14 @@ It may not run anything or read outside that folder. The rules in [`.factory/dro
 
 **After the verdict:** it is posted on the build thread with the GIF attached and as a PR comment. A BROKEN toy gets a new attempt (up to 3) with Krampus's findings in the next elf's prompt. A PASS whose PR conflicts with `main` goes back for one more attempt even past the limit, because the conflict is not the elf's fault.
 
+**Krampus in Discord (optional):**
+- **Webhook posts:** with `DISCORD_WEBHOOK_URL` set, Krampus posts every PASS and BROKEN with the GIF.
+- **Chat:** with `DISCORD_BOT_TOKEN` set, he also logs in as a bot and answers when @mentioned. He only needs the Guilds and GuildMessages intents, because bots can always read messages that mention them.
+  - `@Krampus status`: the Nice List and the elves' gold, straight from the dashboard, with no model call.
+  - `@Krampus <any question>`: answered in character from the live dashboard data (`/api/state`). Replying to his message carries the conversation on.
+  - `@Krampus wish: <plain text>`: written up as a wish (title, 1 to 3 testable criteria, skill) and filed on the Nice List. He refuses wishes that aren't about the game.
+  - **Limits:** 5 questions and 1 wish per person per 10 minutes, 6 wishes per hour overall, and only `DISCORD_CHANNEL_ID` when it is set.
+
 **Linear mirror (optional):** with `LINEAR_API_KEY` set, each toy gets one Linear issue, linked to its dashboard timeline. That link is how the agents find the issue again. Board stays the source of truth, and a Linear error never stops a build.
 
 | When | Who | Issue state | Comment |
@@ -545,6 +553,9 @@ Production environment variables the daemons need:
 | `VERCEL_TOKEN` | Scoped to the team; used by `vercel board` |
 | `VERCEL_AUTOMATION_BYPASS_SECRET` | Krampus only |
 | `DISCORD_WEBHOOK_URL` | Optional; Krampus posts verdicts to that Discord channel |
+| `DISCORD_BOT_TOKEN` | Optional; Krampus logs in as a Discord bot and answers @mentions (status, questions, wishes) |
+| `DISCORD_CHANNEL_ID` | Optional; the only channel the bot answers in |
+| `KRAMPUS_CHAT_MODEL` | Optional; model for chat answers and wish write-ups (default `claude-sonnet-5`) |
 | `LINEAR_API_KEY` | Optional; a Linear personal API key. Head Elf and Krampus mirror each toy into Linear |
 | `LINEAR_TEAM` | Optional; the Linear team name or key to mirror into (not needed if the workspace has one team) |
 
