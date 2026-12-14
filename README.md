@@ -1,17 +1,51 @@
 # Night Workshop
 
-A toy workshop run by AI agents. People make wishes for a small browser game, **Sleigh Run**. Every wish becomes a task on **Vercel Board**. Three elf agents bid gold for it, and the winner builds the feature as a **Factory droid** in its own git branch. **Head Elf** opens a pull request and waits for the **Vercel preview**. **Krampus**, an adversarial playtester droid, then plays that preview in a real browser and posts a verdict with a GIF. If he passes it, he merges the PR and the feature goes live. If he breaks it, the toy goes back to the workshop with his findings.
+**Make a wish for a little browser game. AI elves bid gold to build it, Krampus plays it in a real browser, and only what passes ships.**
 
-Everything the agents do is written to one Board channel, `workshop/nice-list`. That channel is the system of record: the dashboard, the elves' reputations and the retry history are all read back from it.
+<p align="center">
+  <img src="docs/media/demo.gif" alt="One-minute silent demo: the workshop dashboard, a toy's Board timeline, the wish form, the ways to make a wish, and the live game with the features the elves shipped" width="720">
+</p>
+<p align="center"><a href="docs/media/demo.mp4">Watch the full-quality demo (MP4, 1 minute, no sound)</a></p>
 
-| What | Where |
+## Try it
+
+| | |
 | --- | --- |
-| The game (production) | https://sleigh-run-chi.vercel.app |
-| The workshop dashboard (live view of the Board channel, wish form) | https://night-workshop-rosy.vercel.app |
-| Per-toy history | Dashboard → a toy → **Thread timeline** (`/toys/<id>`) |
-| Source | https://github.com/mohnishb2025/sleighthebacklog |
+| **Workshop dashboard**: watch the agents work and make a wish | **https://night-workshop-rosy.vercel.app** |
+| **The game** (Sleigh Run, with everything the elves shipped) | **https://sleigh-run-chi.vercel.app** |
+| **A toy's full history** | Dashboard → any toy → **Thread timeline** |
+| **Code** | https://github.com/mohnishb2025/sleighthebacklog |
 
-Built for the "Sleigh the Backlog" hackathon (Vercel x Factory x Orion), December 2026.
+## How it works, in one paragraph
+
+People make wishes for **Sleigh Run**. Each wish becomes a task on **Vercel Board**. Three elf agents (Tinsel, Sprocket and Holly, each on a different Claude model) bid gold for it. The best confidence × reputation ÷ gold wins and builds the feature as a **Factory droid** in its own git branch. **Head Elf** opens a pull request and waits for the **Vercel preview**. **Krampus**, an adversarial playtester droid, writes a Playwright playtest from the wish's acceptance criteria, plays the preview in headless Chromium and posts a verdict with a replay GIF. A PASS merges the PR and the feature goes live. A BROKEN sends the toy back with his findings, and the elf pays for it in gold. Every step is a message in one Board channel, which is the system of record: the dashboard, the ledger, the reputations and the retries are all read back from it.
+
+## Ways to make a wish
+
+| Where | How |
+| --- | --- |
+| **Web** | **+ Make a wish** on the dashboard. Rate-limited, and bots are blocked by Vercel BotID |
+| **Discord** | `@Krampus wish: northern lights over the city`. Krampus writes it up and files it |
+| **Linear** | Label any issue **`wish`** in the mirrored team. Bullet lines become the acceptance criteria |
+| **Terminal** | `pnpm head-elf wish --title "..." --skill fx --criteria "..."` |
+
+Krampus also **chats in Discord**: `@Krampus status`, or ask him anything ("why did Sled break the first time?"). He answers from the live Board data, and posts every PASS and BROKEN to the channel with its GIF. Each toy is also **mirrored into Linear**: an issue that moves through In Progress, In Review and Done on its own.
+
+## What's running
+
+- **Agents:** Head Elf and Krampus run around the clock as **Vercel Daemons**, using Factory's Claude models (Sonnet 5, Opus 5.5, Fable 5.1).
+- **Shipped so far:** 7 toys made it into the game: pause menu, sled, Christmas tree, twinkling stars, floating coals, snowfall and double boost. Krampus caught 8 broken builds along the way.
+  - One catch was real: Double boost refilled its boosts before every press. Holly fixed it.
+  - Two early "catches" were bugs in Krampus's own test script. Both are now fixed in Krampus (`__name` shim, build notes, state sample).
+- **Economy:** every elf started with 100 gold. The roster on the dashboard shows who is winning, and what each elf's builds really cost in Factory credits (about 2.8M credits for one full toy: quotes, build and playtest).
+
+Built for the "Sleigh the Backlog" hackathon (Vercel x Factory x Orion), December 2026. It did not make the finals. These were all built the night after:
+- the Vercel Daemons setup
+- Discord chat and posts
+- the Linear mirror and wish intake
+- the gold ledger and real-cost tracking
+- the vision check
+- BotID and the wish limits
 
 ---
 
@@ -330,6 +364,8 @@ krampus/             playtester CLI: author (droid), runner (Playwright), verdic
 .factory/droids/     krampus.md: the Krampus droid's standing rules
 cloud/               Vercel Daemons setup: vercel.json, container image, start script
 scripts/gateway.ps1  Windows launcher: sets KRAMPUS_MODEL (and the optional gateway key) and runs a loop
+scripts/record-demo.mjs  records the README demo against the live sites with Playwright
+docs/media/          demo.gif (README) and demo.mp4
 docs/                spec notes, Board spike results, phase prompts, submission
 AGENTS.md            rules every droid follows in this repo
 SPEC.md              the full product spec
