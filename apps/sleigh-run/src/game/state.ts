@@ -2,6 +2,7 @@ import { BASE_SPEED, GROUND_Y, PLAYER_START_Y, PLAYER_X } from './constants';
 import { seedToRngState } from './rng';
 import { launchSled } from './systems/sled';
 import { fillWorld } from './systems/spawn';
+import { createStars } from './systems/stars';
 
 export type GameStatus = 'title' | 'playing' | 'gameover';
 
@@ -77,8 +78,27 @@ export interface Sled {
   count: number;
 }
 
+/** A small star in the night sky. It never moves; only its brightness changes. */
+export interface Star {
+  id: number;
+  /** Centre, canvas px. */
+  x: number;
+  y: number;
+  /** px. */
+  radius: number;
+  /** Position in the twinkle cycle, radians in [0, 2π). */
+  phase: number;
+  /** Twinkle rate, rad/s. */
+  speed: number;
+  /** Current opacity, 0..1. Follows a sine of `phase`. */
+  brightness: number;
+}
+
 /** Visual effect state. */
-export type Fx = Record<string, never>;
+export interface Fx {
+  /** The star field. Twinkles on every screen; only a game pause freezes it. */
+  stars: Star[];
+}
 
 /** UI overlay state. */
 export interface Ui {
@@ -149,7 +169,7 @@ export function createInitialState(seed: number): GameState {
     trees: [],
     settings: { reducedMotion: false },
     sled: launchSled(seed, 1),
-    fx: {},
+    fx: { stars: createStars(seed) },
     ui: { overlay: null, buttons: [] },
   };
   return fillWorld(base);

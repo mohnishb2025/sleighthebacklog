@@ -2,12 +2,7 @@ import { HEIGHT, PALETTE, PLAYER_HALF_W, PRESENT_SIZE, SLED_WIDTH, WIDTH } from 
 import { createRng } from '../rng';
 import type { GameState, Present, Roof, Tree } from '../state';
 
-interface Star {
-  x: number;
-  y: number;
-  r: number;
-  phase: number;
-}
+
 
 interface FarHouse {
   x: number;
@@ -18,13 +13,7 @@ interface FarHouse {
 }
 
 // Background decoration uses its own fixed generator so drawing never touches GameState.rngState.
-const decor = createRng(0x51e16);
-const STARS: Star[] = Array.from({ length: 46 }, () => ({
-  x: decor.range(0, WIDTH),
-  y: decor.range(0, HEIGHT * 0.55),
-  r: decor.range(0.6, 1.8),
-  phase: decor.range(0, Math.PI * 2),
-}));
+const decor = createRng(0x7744c62e);
 
 const FAR_PATTERN_WIDTH = 1200;
 const FAR_HOUSES: FarHouse[] = (() => {
@@ -84,10 +73,10 @@ function drawSky(ctx: CanvasRenderingContext2D, state: GameState): void {
   ctx.fillRect(0, 0, WIDTH, HEIGHT);
 
   ctx.fillStyle = PALETTE.snow;
-  for (const s of STARS) {
-    ctx.globalAlpha = 0.45 + 0.4 * Math.sin(s.phase + state.tick * 0.03);
+  for (const s of state.fx.stars) {
+    ctx.globalAlpha = s.brightness;
     ctx.beginPath();
-    ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+    ctx.arc(s.x, s.y, s.radius, 0, Math.PI * 2);
     ctx.fill();
   }
   ctx.globalAlpha = 1;
