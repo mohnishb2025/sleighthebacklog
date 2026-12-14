@@ -174,6 +174,12 @@ export function repFor(book: RepBook | null, profile: string, skill: string): nu
   return reputation(book.get(profile)?.get(skill));
 }
 
+export function isBlockedVerdict(msg: BoardMessage): boolean {
+  const { headline, payload } = parseReply(msg.text);
+  if (isRecord(payload) && typeof payload.verdict === 'string') return payload.verdict.toUpperCase() === 'BLOCKED';
+  return /^Krampus:\s*BLOCKED\b/i.test(headline);
+}
+
 export function isPassVerdict(msg: BoardMessage): boolean {
   const { headline, payload } = parseReply(msg.text);
   if (isRecord(payload) && typeof payload.verdict === 'string') return payload.verdict.toUpperCase() === 'PASS';
@@ -214,7 +220,8 @@ export function tallyReputation(threads: BoardThread[], elves: Elf[]): RepBook {
     const bySkill = book.get(profile) ?? new Map<string, RepTally>();
     const tally = bySkill.get(skill) ?? { verified: 0, attempts: 0 };
     for (const r of thread.replies) {
-      if (r.labels.kind !== 'verdict' || seen.has(r.id)) continue;
+      // BLOCKED means Krampus could not play the build at all; it says nothing about the elf's work.
+      if (r.labels.kind !== 'verdict' || seen.has(r.id) || isBlockedVerdict(r)) continue;
       seen.add(r.id);
       tally.attempts++;
       if (isPassVerdict(r)) tally.verified++;

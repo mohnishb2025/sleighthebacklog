@@ -22,7 +22,10 @@ const KIND_LABEL: Record<TimelineEvent['kind'], string> = {
 };
 
 function dotColor(e: TimelineEvent): string {
-  if (e.kind === 'verdict') return /BROKEN/i.test(e.headline) || e.payload?.verdict === 'BROKEN' ? 'bg-krampus' : 'bg-pine';
+  if (e.kind === 'verdict') {
+    if (/BLOCKED/i.test(e.headline) || e.payload?.verdict === 'BLOCKED') return 'bg-muted';
+    return /BROKEN/i.test(e.headline) || e.payload?.verdict === 'BROKEN' ? 'bg-krampus' : 'bg-pine';
+  }
   if (e.kind === 'shipped' || e.kind === 'payout') return 'bg-lamp';
   return 'bg-muted';
 }

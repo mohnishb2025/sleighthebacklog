@@ -334,7 +334,13 @@ export function deriveToy(group: ToyGroup): ToyDetail {
   const wish = parseWishText(first.root.text, first.root.labels.skill);
 
   const replies = repliesOf([...group.builds, ...group.playtests]).sort((a, b) => byTime(a.msg, b.msg));
-  const ofKind = (k: ReplyKind) => replies.filter((r) => r.msg.labels.kind === k);
+  // A BLOCKED verdict means Krampus could not play the build at all (no preview, page did not load). It is neither a
+  // pass nor a catch, so it is left out of verdicts, the Booth and the gold ledger (it stays in the timeline).
+  const isBlocked = (m: BoardMsg) => {
+    const { headline, payload } = parseReply(m.text);
+    return (payload && str(payload.verdict)?.toUpperCase() === 'BLOCKED') || /^Krampus:\s*BLOCKED\b/i.test(headline);
+  };
+  const ofKind = (k: ReplyKind) => replies.filter((r) => r.msg.labels.kind === k && !(k === 'verdict' && isBlocked(r.msg)));
 
   const bids: Bid[] = ofKind('bid').map(({ msg }) => {
     const { headline, payload } = parseReply(msg.text);

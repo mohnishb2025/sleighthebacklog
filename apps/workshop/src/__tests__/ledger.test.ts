@@ -45,6 +45,26 @@ describe('ledger', () => {
     expect(deriveToy(g!).timeline.filter((e) => e.kind === 'award')).toHaveLength(2);
   });
 
+  it('ignores BLOCKED verdicts: no gold change, no catch, not on the Booth', () => {
+    const bundles = withAwards().map((b) => {
+      if (b.root.id !== 'msg_b2_1') return b;
+      const blocked = toBoardMsg({
+        id: 'blk',
+        text: `Krampus: BLOCKED - the build thread has no preview URL${json({ verdict: 'BLOCKED', reason: 'no preview' })}`,
+        labels: { kind: 'verdict', toy: B },
+        by: { actor: 'u+krampus', profile: 'krampus' },
+        createdAt: '2026-12-13T23:15:00.000Z',
+        attachments: [],
+      });
+      return { ...b, replies: [...b.replies, blocked!] };
+    });
+    const [g] = groupToys(bundles);
+    const toy = deriveToy(g!);
+    expect(toy.ledger.map((l) => l.verdict)).toEqual(['BROKEN', 'PASS']);
+    expect(toy.verdicts.map((v) => v.verdict)).toEqual(['BROKEN', 'PASS']);
+    expect(toy.timeline.some((e) => e.id === 'blk')).toBe(true);
+  });
+
   it('pays nothing when there was no auction', () => {
     const [g] = groupToys(shippedToy);
     expect(deriveToy(g!).ledger).toEqual([]);
