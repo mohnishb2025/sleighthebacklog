@@ -1,6 +1,7 @@
-import { BASE_SPEED, GROUND_Y, PLAYER_START_Y, PLAYER_X } from './constants';
+import { BASE_SPEED, GROUND_Y, MAX_BOOSTS, PLAYER_START_Y, PLAYER_X } from './constants';
 import { seedToRngState } from './rng';
 import { launchSled } from './systems/sled';
+import { createSnow } from './systems/snow';
 import { fillWorld } from './systems/spawn';
 import { createStars } from './systems/stars';
 
@@ -12,8 +13,19 @@ export interface Player {
   y: number;
   /** Vertical velocity in px/s, positive is down. */
   vy: number;
-  /** Time left before another impulse is allowed. */
+  /** Time left before Space can give another impulse, ms. */
   cooldownMs: number;
+  /**
+   * Boost charges left in the current jump, MAX_BOOSTS at most. Each impulse spends one; with none left
+   * Space does nothing. They do not come back with time, only when the sleigh lands the jump (see jumpY)
+   * or the run restarts.
+   */
+  boostsLeft: number;
+  /**
+   * y the last impulse was given at, or null while boostsLeft is full. The sleigh is always airborne,
+   * so "landing" means falling back to this height or below: that refills boostsLeft and clears jumpY.
+   */
+  jumpY: number | null;
 }
 
 export interface Chimney {
@@ -61,6 +73,24 @@ export interface Present {
 
 export interface Settings {
   reducedMotion: boolean;
+}
+
+export interface SnowFlake {
+  x: number;
+  y: number;
+  /** Radius in px. */
+  r: number;
+  /** Fall speed in px/s. */
+  vy: number;
+  /** Side-to-side drift amplitude in px/s. */
+  sway: number;
+  phase: number;
+}
+
+export interface Snow {
+  /** Number of snow particles; always equals flakes.length. */
+  count: number;
+  flakes: SnowFlake[];
 }
 
 export type CoalPhase = 'idle' | 'warning' | 'firing';
@@ -121,6 +151,7 @@ export interface Star {
 
 /** Visual effect state. */
 export interface Fx {
+  snow: Snow;
   /** The star field. Twinkles on every screen; only a game pause freezes it. */
   stars: Star[];
 }
@@ -186,7 +217,7 @@ export function createInitialState(seed: number): GameState {
     rngState: seedToRngState(seed),
     nextId: 1,
     groundY: GROUND_Y,
-    player: { x: PLAYER_X, y: PLAYER_START_Y, vy: 0, cooldownMs: 0 },
+    player: { x: PLAYER_X, y: PLAYER_START_Y, vy: 0, cooldownMs: 0, boostsLeft: MAX_BOOSTS, jumpY: null },
     // A long, low first roof under the sleigh so every run starts fair.
     roofs: [
       {
@@ -200,7 +231,7 @@ export function createInitialState(seed: number): GameState {
     gameoverReason: null,
     settings: { reducedMotion: false },
     sled: launchSled(seed, 1),
-    fx: { stars: createStars(seed) },
+    fx: { snow: createSnow(seed), stars: createStars(seed) },
     ui: { overlay: null, buttons: [] },
   };
   return fillWorld(base);

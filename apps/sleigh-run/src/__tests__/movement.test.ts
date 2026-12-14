@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { pressing } from '../game/actions';
-import { FLAP_COOLDOWN_MS, FLAP_VELOCITY } from '../game/constants';
+import { FLAP_COOLDOWN_MS, FLAP_VELOCITY, MAX_BOOSTS } from '../game/constants';
 import { STEP_MS } from '../game/loop';
 import { createInitialState } from '../game/state';
 import { playing, step, stepN } from './helpers';
@@ -37,31 +37,27 @@ describe('movement', () => {
     expect(boosted.player.cooldownMs).toBe(FLAP_COOLDOWN_MS);
   });
 
-  it('respects the 200 ms cooldown between impulses', () => {
+  it('a second impulse needs the 200 ms cooldown and the ignored press keeps its boost', () => {
     const cooldownSteps = Math.round(FLAP_COOLDOWN_MS / STEP_MS); // 12 fixed steps
     const first = step(playing(1), pressing('flap'));
     expect(first.player.vy).toBe(FLAP_VELOCITY);
-    const at = (s: { tick: number }) => s.tick - first.tick; // steps since the first impulse
+    expect(first.player.boostsLeft).toBe(MAX_BOOSTS - 1);
+    expect(first.player.cooldownMs).toBe(FLAP_COOLDOWN_MS);
 
-    // A press 100 ms later is ignored: gravity keeps acting.
-    let s = stepN(first, cooldownSteps / 2 - 1);
-    const before = s.player.vy;
-    s = step(s, pressing('flap'));
-    expect(at(s)).toBe(cooldownSteps / 2);
-    expect(s.player.vy).toBeGreaterThan(before);
+    // One step short of the cooldown: the press is ignored and no charge is spent.
+    const early = stepN(first, cooldownSteps - 2);
+    expect(early.player.cooldownMs).toBeGreaterThan(0);
+    const ignored = step(early, pressing('flap'));
+    expect(ignored.player.vy).not.toBe(FLAP_VELOCITY);
+    expect(ignored.player.vy).toBeGreaterThan(early.player.vy);
+    expect(ignored.player.boostsLeft).toBe(MAX_BOOSTS - 1);
+    expect(ignored.player.cooldownMs).toBeGreaterThan(0);
 
-    // One step short of 200 ms: still ignored.
-    s = stepN(s, cooldownSteps / 2 - 2);
-    const late = step(s, pressing('flap'));
-    expect(at(late)).toBe(cooldownSteps - 1);
-    expect(late.player.vy).toBeGreaterThan(s.player.vy);
-    expect(late.player.cooldownMs).toBeGreaterThan(0);
-
-    // Exactly 200 ms after the first impulse: accepted.
-    const ok = step(step(s), pressing('flap'));
-    expect(at(ok)).toBe(cooldownSteps);
-    expect(ok.player.vy).toBe(FLAP_VELOCITY);
-    expect(ok.player.cooldownMs).toBe(FLAP_COOLDOWN_MS);
+    // Exactly 12 steps after the first impulse the cooldown is over and a press boosts again.
+    const second = step(ignored, pressing('flap'));
+    expect(second.player.vy).toBe(FLAP_VELOCITY);
+    expect(second.player.boostsLeft).toBe(MAX_BOOSTS - 2);
+    expect(second.player.cooldownMs).toBe(FLAP_COOLDOWN_MS);
   });
   it('scroll speed rises slowly over time', () => {
     const start = playing(1);

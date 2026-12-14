@@ -1,4 +1,4 @@
-import { FIRE_BEAM_HALF_H, HEIGHT, PALETTE, PLAYER_HALF_W, PRESENT_SIZE, SLED_WIDTH, WIDTH } from '../constants';
+import { FIRE_BEAM_HALF_H, HEIGHT, MAX_BOOSTS, PALETTE, PLAYER_HALF_W, PRESENT_SIZE, SLED_WIDTH, WIDTH } from '../constants';
 import { createRng } from '../rng';
 import type { Coal, GameoverReason, GameState, Present, Roof, Tree } from '../state';
 
@@ -70,6 +70,7 @@ export function render(ctx: CanvasRenderingContext2D, state: GameState): void {
   }
   for (const coal of state.coals) drawCoal(ctx, coal, state.tick);
   drawSleigh(ctx, state);
+  drawSnow(ctx, state);
   drawHud(ctx, state);
   if (state.status === 'title') drawTitle(ctx);
   if (state.status === 'gameover') drawGameOver(ctx, state);
@@ -110,6 +111,19 @@ function drawSky(ctx: CanvasRenderingContext2D, state: GameState): void {
   ctx.beginPath();
   ctx.arc(mx + 16, my - 10, 34, 0, Math.PI * 2);
   ctx.fill();
+}
+
+function drawSnow(ctx: CanvasRenderingContext2D, state: GameState): void {
+  // One path for all flakes keeps this to a single fill call per frame.
+  ctx.fillStyle = PALETTE.snow;
+  ctx.globalAlpha = 0.85;
+  ctx.beginPath();
+  for (const f of state.fx.snow.flakes) {
+    ctx.moveTo(f.x + f.r, f.y);
+    ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+  }
+  ctx.fill();
+  ctx.globalAlpha = 1;
 }
 
 function drawFarHouses(ctx: CanvasRenderingContext2D, state: GameState): void {
@@ -483,6 +497,25 @@ function drawHud(ctx: CanvasRenderingContext2D, state: GameState): void {
   ctx.globalAlpha = 1;
   ctx.fillStyle = PALETTE.snow;
   ctx.fillText(`SCORE ${state.score}`, 22, 18);
+
+  // Boost pips: one lit disc per charge left in the current jump.
+  ctx.fillStyle = PALETTE.night;
+  ctx.globalAlpha = 0.55;
+  ctx.fillRect(12, 56, 16 + MAX_BOOSTS * 20, 24);
+  ctx.globalAlpha = 1;
+  for (let i = 0; i < MAX_BOOSTS; i++) {
+    const cx = 30 + i * 20;
+    ctx.beginPath();
+    ctx.arc(cx, 68, 6, 0, Math.PI * 2);
+    if (i < state.player.boostsLeft) {
+      ctx.fillStyle = PALETTE.amber;
+      ctx.fill();
+    } else {
+      ctx.strokeStyle = PALETTE.muted;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+  }
 }
 
 function drawPanel(ctx: CanvasRenderingContext2D): void {
