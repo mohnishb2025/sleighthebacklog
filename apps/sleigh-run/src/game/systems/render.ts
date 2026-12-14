@@ -1,4 +1,4 @@
-import { FIRE_BEAM_HALF_H, HEIGHT, PALETTE, PLAYER_HALF_W, PRESENT_SIZE, SLED_WIDTH, WIDTH } from '../constants';
+import { FIRE_BEAM_HALF_H, HEIGHT, MAX_BOOSTS, PALETTE, PLAYER_HALF_W, PRESENT_SIZE, SLED_WIDTH, WIDTH } from '../constants';
 import { createRng } from '../rng';
 import type { Coal, GameoverReason, GameState, Present, Roof, Tree } from '../state';
 
@@ -497,6 +497,25 @@ function drawHud(ctx: CanvasRenderingContext2D, state: GameState): void {
   ctx.globalAlpha = 1;
   ctx.fillStyle = PALETTE.snow;
   ctx.fillText(`SCORE ${state.score}`, 22, 18);
+
+  // Boost pips: one lit disc per charge left in the current jump.
+  ctx.fillStyle = PALETTE.night;
+  ctx.globalAlpha = 0.55;
+  ctx.fillRect(12, 56, 16 + MAX_BOOSTS * 20, 24);
+  ctx.globalAlpha = 1;
+  for (let i = 0; i < MAX_BOOSTS; i++) {
+    const cx = 30 + i * 20;
+    ctx.beginPath();
+    ctx.arc(cx, 68, 6, 0, Math.PI * 2);
+    if (i < state.player.boostsLeft) {
+      ctx.fillStyle = PALETTE.amber;
+      ctx.fill();
+    } else {
+      ctx.strokeStyle = PALETTE.muted;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+  }
 }
 
 function drawPanel(ctx: CanvasRenderingContext2D): void {

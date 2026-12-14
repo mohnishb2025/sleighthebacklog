@@ -17,7 +17,7 @@ Sleigh Run is a small endless side-scroller: Vite + TypeScript (strict) + Canvas
 | `src/game/constants.ts` | Canvas size, physics numbers, palette |
 | `src/game/rng.ts` | mulberry32 PRNG; its state lives in `GameState.rngState` |
 | `src/game/geometry.ts` | Hitboxes and overlap test |
-| `src/game/systems/movement.ts` | Gravity, Space impulse with 200 ms cooldown, world scroll, speed ramp |
+| `src/game/systems/movement.ts` | Gravity, Space impulse with 200 ms cooldown, two boosts per jump refilled on landing, world scroll, speed ramp |
 | `src/game/systems/spawn.ts` | Culling and spawning roofs, chimneys, presents, trees and coals |
 | `src/game/systems/score.ts` | Collecting presents (+10 each) |
 | `src/game/systems/coals.ts` | Coal cycle: idle wait, warning glow, screen-wide fire beam |

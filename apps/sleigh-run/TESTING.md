@@ -36,6 +36,7 @@ Game time runs in fixed updates of 1/60 s ("steps"), independent of the display 
 
 - `status`: `'title'` until the first Space; then `'playing'`; `'gameover'` after hitting a roof, falling below the canvas, touching a coal or crossing a fire beam. On `'title'` and `'gameover'` the world does not move.
 - Space starts the run from the title and gives an upward impulse: `player.vy` becomes `-380` (px/s, negative is up). Impulses need 200 ms (12 steps) between them; presses inside the cooldown are ignored. `player.cooldownMs` shows the time left.
+- Double boost: the sleigh holds 2 boosts per jump, `player.boostsLeft` (2 on the title screen and after `R`). Every impulse spends one, so pressing Space, then again 15 steps later, goes `boostsLeft` 2 -> 1 -> 0 and both presses set `vy` to `-380`. With 0 left a Space press does nothing: `vy` keeps following gravity and `boostsLeft` stays 0. Boosts never come back with time, only on landing or restart. The sleigh is always airborne, so "landing" means falling back to the height of the last boost: `player.jumpY` is the `y` the last impulse was given at (`null` while `boostsLeft` is 2), and on the first step where `player.y >= jumpY` again, `boostsLeft` is 2 and `jumpY` is `null`. While `boostsLeft` is below 2, `player.y < jumpY` always holds. With no further input the sleigh is back at its boost height 43 steps after an impulse (`2 * 380 / 1100` s), so to see the third press ignored, make each press within 40 steps of the previous one.
 - Gravity: with no input, `player.vy` grows and `player.y` grows (y points down). `player.x` never changes.
 - `speed` (px/s) starts at 220 and rises slowly while playing. `distance` is the px scrolled this run.
 - Touching a present adds 10 to `score` and removes it from `presents`.
@@ -47,7 +48,7 @@ Game time runs in fixed updates of 1/60 s ("steps"), independent of the display 
 - `gameoverReason` is `null` while the run has not ended and otherwise `'roof'`, `'fell'`, `'coal'` or `'fire'`.
 - Canvas is 960x540 in game units; `roofs[].x`, `presents[].x/y` and `player.x/y` use those units. A roof's top is at `540 - height`.
 
-Important `GameState` fields: `tick`, `status`, `paused`, `score`, `speed`, `distance`, `elapsedMs`, `seed`, `rngState`, `player { x, y, vy, cooldownMs }`, `roofs[] { id, x, width, height, chimney }`, `presents[] { id, x, y }`, `coals[] { id, x, y, radius, phase, phaseMs, charge, fired }`, `gameoverReason`, `sled { active, x, y, vx, cooldownMs, count }`, `settings { reducedMotion }`, `fx { stars[] { id, x, y, radius, phase, speed, brightness } }`, `ui { overlay, buttons[] }`. See `src/game/state.ts` for the full type.
+Important `GameState` fields: `tick`, `status`, `paused`, `score`, `speed`, `distance`, `elapsedMs`, `seed`, `rngState`, `player { x, y, vy, cooldownMs, boostsLeft, jumpY }`, `roofs[] { id, x, width, height, chimney }`, `presents[] { id, x, y }`, `coals[] { id, x, y, radius, phase, phaseMs, charge, fired }`, `gameoverReason`, `sled { active, x, y, vx, cooldownMs, count }`, `settings { reducedMotion }`, `fx { stars[] { id, x, y, radius, phase, speed, brightness } }`, `ui { overlay, buttons[] }`. See `src/game/state.ts` for the full type.
 
 ## Playwright example
 

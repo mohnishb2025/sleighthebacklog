@@ -12,7 +12,10 @@ export const GRAVITY = 1100;
 /** Vertical velocity set by an impulse, px/s (negative is up). */
 export const FLAP_VELOCITY = -380;
 export const MAX_FALL_SPEED = 650;
+/** Minimum time between two impulses, ms. */
 export const FLAP_COOLDOWN_MS = 200;
+/** Boost charges per jump; each impulse spends one and they refill only when the sleigh lands the jump. */
+export const MAX_BOOSTS = 2;
 
 /** World scroll speed, px/s. */
 export const BASE_SPEED = 220;
