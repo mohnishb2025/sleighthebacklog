@@ -1,5 +1,6 @@
 import { BASE_SPEED, PLAYER_START_Y, PLAYER_X } from './constants';
 import { seedToRngState } from './rng';
+import { launchSled } from './systems/sled';
 import { fillWorld } from './systems/spawn';
 
 export type GameStatus = 'title' | 'playing' | 'gameover';
@@ -43,7 +44,22 @@ export interface Settings {
   reducedMotion: boolean;
 }
 
-/** Visual effect state. Empty in the base game. */
+/** A sled that zooms past in the sky, right to left. Decorative: it has no hitbox. */
+export interface Sled {
+  /** True while the sled is on screen. */
+  active: boolean;
+  /** Centre. Moves left at a constant speed while active. */
+  x: number;
+  y: number;
+  /** Horizontal velocity in px/s, negative is left. */
+  vx: number;
+  /** Time left before the next sled appears; only counts down while none is active. */
+  cooldownMs: number;
+  /** How many sleds have appeared this run. */
+  count: number;
+}
+
+/** Visual effect state. */
 export type Fx = Record<string, never>;
 
 /** UI overlay state. */
@@ -79,6 +95,8 @@ export interface GameState {
   player: Player;
   roofs: Roof[];
   presents: Present[];
+  /** The background sled. On screen from the start; moves only while playing. */
+  sled: Sled;
   settings: Settings;
   fx: Fx;
   ui: Ui;
@@ -101,6 +119,7 @@ export function createInitialState(seed: number): GameState {
     roofs: [{ id: 0, x: -40, width: 560, height: 90, chimney: { offset: 380, width: 24, height: 30 } }],
     presents: [],
     settings: { reducedMotion: false },
+    sled: launchSled(seed, 1),
     fx: {},
     ui: { overlay: null, buttons: [] },
   };

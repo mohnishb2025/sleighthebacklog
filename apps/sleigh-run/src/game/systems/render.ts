@@ -1,4 +1,4 @@
-import { HEIGHT, PALETTE, PLAYER_HALF_W, PRESENT_SIZE, WIDTH } from '../constants';
+import { HEIGHT, PALETTE, PLAYER_HALF_W, PRESENT_SIZE, SLED_WIDTH, WIDTH } from '../constants';
 import { createRng } from '../rng';
 import type { GameState, Present, Roof } from '../state';
 
@@ -60,6 +60,7 @@ export function render(ctx: CanvasRenderingContext2D, state: GameState): void {
   ctx.save();
   drawSky(ctx, state);
   drawFarHouses(ctx, state);
+  drawSled(ctx, state);
   for (const roof of state.roofs) drawRoof(ctx, roof);
   for (const present of state.presents) drawPresent(ctx, present, state.tick);
   drawSleigh(ctx, state);
@@ -195,6 +196,52 @@ function drawPresent(ctx: CanvasRenderingContext2D, present: Present, tick: numb
   ctx.ellipse(x + s / 2 - 5, y - 3, 5, 3, -0.5, 0, Math.PI * 2);
   ctx.ellipse(x + s / 2 + 5, y - 3, 5, 3, 0.5, 0, Math.PI * 2);
   ctx.fill();
+}
+
+function drawSled(ctx: CanvasRenderingContext2D, state: GameState): void {
+  const s = state.sled;
+  if (!s.active) return;
+  const w = SLED_WIDTH / 2;
+
+  ctx.save();
+  ctx.translate(s.x, s.y);
+
+  // Speed streaks trailing behind (to the right, since it flies left).
+  ctx.strokeStyle = PALETTE.snow;
+  ctx.lineWidth = 2;
+  ctx.lineCap = 'round';
+  ctx.globalAlpha = 0.35;
+  ctx.beginPath();
+  for (let i = 0; i < 3; i++) {
+    const y = -6 + i * 8;
+    ctx.moveTo(w + 6, y);
+    ctx.lineTo(w + 46 + i * 14, y);
+  }
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+
+  // Body with a curled front on the left.
+  ctx.fillStyle = PALETTE.pine;
+  ctx.beginPath();
+  ctx.moveTo(w, -8);
+  ctx.lineTo(-w + 10, -8);
+  ctx.quadraticCurveTo(-w - 2, -10, -w, -16);
+  ctx.quadraticCurveTo(-w - 10, -10, -w, 4);
+  ctx.lineTo(w - 4, 6);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = PALETTE.amber;
+  ctx.fillRect(-w + 8, -4, SLED_WIDTH - 16, 3);
+
+  ctx.strokeStyle = PALETTE.muted;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(w, 11);
+  ctx.lineTo(-w + 2, 11);
+  ctx.quadraticCurveTo(-w - 8, 11, -w - 6, 4);
+  ctx.stroke();
+
+  ctx.restore();
 }
 
 function drawSleigh(ctx: CanvasRenderingContext2D, state: GameState): void {
