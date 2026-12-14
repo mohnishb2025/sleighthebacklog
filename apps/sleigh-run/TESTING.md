@@ -41,9 +41,10 @@ Game time runs in fixed updates of 1/60 s ("steps"), independent of the display 
 - Touching a present adds 10 to `score` and removes it from `presents`.
 - `R` (on `'playing'` or `'gameover'`) restarts: a fresh run with the same seed, already `'playing'`, `tick` and `score` back to 0.
 - `Esc` (on `'playing'`) pauses: `paused` becomes `true`, `ui.overlay` becomes `'pause'`, and `ui.buttons` becomes `['Resume', 'Restart']`. Pressing `Esc` again resumes.
+- `sled` is a decorative sled that zooms past in the sky (no hitbox). It is on screen from the start (`active: true`, `x: 960`), stays still on `'title'`, `'gameover'` and while `paused`, and while playing moves left by exactly `-vx / 60` px every step (`vx` is `-420`) with a fixed `y`. Once it leaves the left edge, `active` turns `false` and the next sled (`count` + 1) enters at `x: 960` after `cooldownMs` (1500 ms).
 - Canvas is 960x540 in game units; `roofs[].x`, `presents[].x/y` and `player.x/y` use those units. A roof's top is at `540 - height`.
 
-Important `GameState` fields: `tick`, `status`, `paused`, `score`, `speed`, `distance`, `elapsedMs`, `seed`, `rngState`, `player { x, y, vy, cooldownMs }`, `roofs[] { id, x, width, height, chimney }`, `presents[] { id, x, y }`, `settings { reducedMotion }`, `fx`, `ui { overlay, buttons[] }`. See `src/game/state.ts` for the full type.
+Important `GameState` fields: `tick`, `status`, `paused`, `score`, `speed`, `distance`, `elapsedMs`, `seed`, `rngState`, `player { x, y, vy, cooldownMs }`, `roofs[] { id, x, width, height, chimney }`, `presents[] { id, x, y }`, `sled { active, x, y, vx, cooldownMs, count }`, `settings { reducedMotion }`, `fx`, `ui { overlay, buttons[] }`. See `src/game/state.ts` for the full type.
 
 ## Playwright example
 
