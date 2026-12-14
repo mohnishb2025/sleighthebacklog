@@ -12,6 +12,7 @@ export const KEY_BINDINGS: Readonly<Record<string, Action>> = {
   KeyR: 'restart',
   r: 'restart',
   R: 'restart',
+  Escape: 'pause',
 };
 
 export function actionForKey(key: string): Action | undefined {
