@@ -1,5 +1,6 @@
 import { wasPressed, type StepInput } from './actions';
 import { createInitialState, type GameState } from './state';
+import { coals } from './systems/coals';
 import { collisions } from './systems/collisions';
 import { movement } from './systems/movement';
 import { score } from './systems/score';
@@ -47,6 +48,7 @@ export function update(state: GameState, input: StepInput, dt: number): GameStat
 
   next = movement(next, input, dt);
   next = spawn(next, input, dt);
+  next = coals(next, input, dt);
   next = score(next, input, dt);
   next = collisions(next, input, dt);
   next = sled(next, input, dt);

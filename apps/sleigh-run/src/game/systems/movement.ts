@@ -43,5 +43,6 @@ export function movement(state: GameState, input: StepInput, dt: number): GameSt
     roofs: state.roofs.map((r) => ({ ...r, x: r.x - dx })),
     presents: state.presents.map((pr) => ({ ...pr, x: pr.x - dx })),
     trees: state.trees.map((t) => ({ ...t, x: t.x - dx })),
+    coals: state.coals.map((c) => ({ ...c, x: c.x - dx })),
   };
 }
