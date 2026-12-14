@@ -9,10 +9,12 @@ import { redact, tail } from '../log.ts';
 describe('elves', () => {
   it('loads elves.json', () => {
     const elves = loadElves(path.join(PACKAGE_ROOT, 'elves.json'));
-    expect(elves).toEqual([{ name: 'Sprocket', profile: 'elf-sprocket', droidModelId: 'claude-sonnet-5', tagline: 'Steady work, fair price.' }]);
-    expect(pickElf(elves).name).toBe('Sprocket');
+    expect(elves).toHaveLength(3);
+    expect(elves[1]).toEqual({ name: 'Sprocket', profile: 'elf-sprocket', droidModelId: 'claude-opus-5-5', tagline: 'Steady work, fair price.' });
+    expect(pickElf(elves).name).toBe('Tinsel');
     expect(pickElf(elves, 'sprocket').profile).toBe('elf-sprocket');
-    expect(() => pickElf(elves, 'Holly')).toThrow(/No elf named/);
+    expect(pickElf(elves, 'elf-holly').name).toBe('Holly');
+    expect(() => pickElf(elves, 'Rudolph')).toThrow(/No elf named/);
   });
 
   it('allows several elves and validates them', () => {

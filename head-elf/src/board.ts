@@ -39,6 +39,7 @@ export interface BoardMessage {
   labels: Record<string, string>;
   by: { actor: string | null; profile: string | null };
   task: BoardTask | null;
+  createdAt: string | null;
 }
 
 export interface BoardThread {
@@ -139,6 +140,7 @@ export function toMessage(raw: unknown): BoardMessage | null {
     labels,
     by: { actor: str(by.actor), profile: str(by.profile) },
     task,
+    createdAt: str(raw.createdAt),
   };
 }
 
@@ -195,6 +197,24 @@ export interface ReplyOptions extends ProfileOption {
   attach?: string[];
 }
 
+export interface ListTasksOptions {
+  state?: string;
+  label?: string;
+  limit?: number;
+}
+
+/** Task roots from `vercel board tasks <channel> --json` (`{ tasks: [{ message, replies }] }`), oldest first. */
+export function parseTaskList(payload: unknown): BoardMessage[] {
+  const entries: unknown[] = Array.isArray(payload) ? payload : isRecord(payload) && Array.isArray(payload.tasks) ? payload.tasks : [];
+  const tasks = entries
+    .map((e) => (isRecord(e) && isRecord(e.message) ? toMessage(e.message) : toMessage(e)))
+    .filter((m): m is BoardMessage => m !== null);
+  return tasks
+    .map((t, i) => ({ t, i, at: t.createdAt ? Date.parse(t.createdAt) : NaN }))
+    .sort((a, b) => (Number.isNaN(a.at) || Number.isNaN(b.at) || a.at === b.at ? a.i - b.i : a.at - b.at))
+    .map((x) => x.t);
+}
+
 export interface ClaimReadyOptions {
   as: string;
   label?: string;
@@ -212,26 +232,60 @@ export function createBoardRunner(execFn: ExecFn, scope: string | null): BoardRu
     });
 }
 
+const TRANSIENT_TEXT = /ECONNRESET|ETIMEDOUT|ECONNREFUSED|EAI_AGAIN|socket hang up|fetch failed|network|TLS|5\d\d /i;
+
+/** True for failures worth retrying: timeouts and network-level errors, never task-state errors. */
+export function isTransientBoardError(err: unknown): boolean {
+  if (!(err instanceof BoardError)) return false;
+  if (err.reason === 'timeout') return true;
+  return err.reason === 'cli_error' && TRANSIENT_TEXT.test(err.message);
+}
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** Claims are never retried, so they get a long single try (see `Board.call`). */
+const CLAIM_TIMEOUT_MS = 180_000;
+
 export class Board {
   private readonly runner: BoardRunner;
   private readonly timeoutMs: number;
   private readonly lease: string | undefined;
+  private readonly retryDelaysMs: number[];
 
-  constructor(runner: BoardRunner, options: { timeoutMs?: number; lease?: string } = {}) {
+  constructor(runner: BoardRunner, options: { timeoutMs?: number; lease?: string; retryDelaysMs?: number[] } = {}) {
     this.runner = runner;
-    this.timeoutMs = options.timeoutMs ?? 120_000;
+    this.timeoutMs = options.timeoutMs ?? 45_000;
     this.lease = options.lease;
+    this.retryDelaysMs = options.retryDelaysMs ?? [3_000, 8_000];
   }
 
-  private async call(args: string[], opts: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<unknown> {
+  /**
+   * Runs one CLI call, retrying timeouts and network errors (one try per entry in `retryDelaysMs`, plus the first).
+   * Claims pass `noRetry`: the CLI stores the claim's token locally, so a claim call cut off by a timeout leaves a
+   * claim on Board that no later call can complete. Claims get one long try instead.
+   */
+  private async call(args: string[], opts: { timeoutMs?: number; signal?: AbortSignal; noRetry?: boolean } = {}): Promise<unknown> {
+    if (opts.noRetry) return this.callOnce(args, { ...opts, timeoutMs: Math.max(opts.timeoutMs ?? this.timeoutMs, CLAIM_TIMEOUT_MS) });
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this.callOnce(args, opts);
+      } catch (err) {
+        const delay = this.retryDelaysMs[attempt];
+        if (delay === undefined || !isTransientBoardError(err) || opts.signal?.aborted) throw err;
+        await sleep(delay);
+      }
+    }
+  }
+
+  private async callOnce(args: string[], opts: { timeoutMs?: number; signal?: AbortSignal }): Promise<unknown> {
     const res = await this.runner([...args, '--json'], { timeoutMs: opts.timeoutMs ?? this.timeoutMs, signal: opts.signal });
     if (res.aborted) throw new BoardError('aborted', 'Board call was stopped');
     if (res.timedOut) throw new BoardError('timeout', `Board call timed out: vercel board ${args[0] ?? ''} ${args[1] ?? ''}`.trim());
     return parseBoardOutput(res);
   }
 
-  private async callMessage(args: string[]): Promise<BoardMessage> {
-    const payload = await this.call(args);
+  private async callMessage(args: string[], opts: { noRetry?: boolean } = {}): Promise<BoardMessage> {
+    const payload = await this.call(args, opts);
     const message = findMessage(payload);
     if (!message) throw new BoardError('invalid_json', `No message in Board output for: ${args.slice(0, 2).join(' ')}`);
     return message;
@@ -257,7 +311,7 @@ export class Board {
 
   claim(id: string, opts: ProfileOption & { lease?: string }): Promise<BoardMessage> {
     const lease = opts.lease ?? this.lease;
-    return this.callMessage(['tasks', 'claim', id, ...Board.as(opts), ...(lease ? ['--lease', lease] : [])]);
+    return this.callMessage(['tasks', 'claim', id, ...Board.as(opts), ...(lease ? ['--lease', lease] : [])], { noRetry: true });
   }
 
   /** Claims the oldest ready task, or returns null when none is ready. */
@@ -276,12 +330,23 @@ export class Board {
     ];
     const timeoutMs = this.timeoutMs + (opts.wait ? parseDurationMs(opts.wait) : 0);
     try {
-      const payload = await this.call(args, { timeoutMs, signal: opts.signal });
+      const payload = await this.call(args, { timeoutMs, signal: opts.signal, noRetry: true });
       return findMessage(payload);
     } catch (err) {
       if (err instanceof BoardError && NOTHING_READY.test(err.reason)) return null;
       throw err;
     }
+  }
+
+  async listTasks(channel: string, opts: ListTasksOptions = {}): Promise<BoardMessage[]> {
+    const args = [
+      'tasks',
+      channel,
+      ...(opts.state ? ['--state', opts.state] : []),
+      ...(opts.label ? ['--label', opts.label] : []),
+      ...(opts.limit ? ['--limit', String(opts.limit)] : []),
+    ];
+    return parseTaskList(await this.call(args));
   }
 
   async renew(id: string, opts: ProfileOption & { lease?: string } = {}): Promise<void> {

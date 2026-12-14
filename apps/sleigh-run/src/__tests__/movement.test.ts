@@ -37,37 +37,27 @@ describe('movement', () => {
     expect(boosted.player.cooldownMs).toBe(FLAP_COOLDOWN_MS);
   });
 
-  it('a spent boost charge regenerates after 200 ms', () => {
+  it('a second impulse needs the 200 ms cooldown and the ignored press keeps its boost', () => {
     const cooldownSteps = Math.round(FLAP_COOLDOWN_MS / STEP_MS); // 12 fixed steps
     const first = step(playing(1), pressing('flap'));
     expect(first.player.vy).toBe(FLAP_VELOCITY);
     expect(first.player.boostsLeft).toBe(MAX_BOOSTS - 1);
+    expect(first.player.cooldownMs).toBe(FLAP_COOLDOWN_MS);
 
-    // Draining the remaining charge(s) with rapid presses still gives an impulse each time.
-    let s = first;
-    for (let i = 1; i < MAX_BOOSTS; i++) {
-      s = step(s, pressing('flap'));
-      expect(s.player.vy).toBe(FLAP_VELOCITY);
-    }
-    expect(s.player.boostsLeft).toBe(0);
+    // One step short of the cooldown: the press is ignored and no charge is spent.
+    const early = stepN(first, cooldownSteps - 2);
+    expect(early.player.cooldownMs).toBeGreaterThan(0);
+    const ignored = step(early, pressing('flap'));
+    expect(ignored.player.vy).not.toBe(FLAP_VELOCITY);
+    expect(ignored.player.vy).toBeGreaterThan(early.player.vy);
+    expect(ignored.player.boostsLeft).toBe(MAX_BOOSTS - 1);
+    expect(ignored.player.cooldownMs).toBeGreaterThan(0);
 
-    // With no charges left, a press does nothing: gravity keeps acting.
-    const before = s.player.vy;
-    const empty = step(s, pressing('flap'));
-    expect(empty.player.vy).toBeGreaterThan(before);
-    expect(empty.player.boostsLeft).toBe(0);
-
-    // One step short of a full 200 ms regen (counted from the first impulse): still no charge.
-    let waited = stepN(empty, cooldownSteps - 3);
-    expect(waited.player.boostsLeft).toBe(0);
-
-    // One more step completes the 200 ms regen window: a charge comes back.
-    waited = step(waited);
-    expect(waited.player.boostsLeft).toBe(1);
-
-    const recharged = step(waited, pressing('flap'));
-    expect(recharged.player.vy).toBe(FLAP_VELOCITY);
-    expect(recharged.player.boostsLeft).toBe(0);
+    // Exactly 12 steps after the first impulse the cooldown is over and a press boosts again.
+    const second = step(ignored, pressing('flap'));
+    expect(second.player.vy).toBe(FLAP_VELOCITY);
+    expect(second.player.boostsLeft).toBe(MAX_BOOSTS - 2);
+    expect(second.player.cooldownMs).toBe(FLAP_COOLDOWN_MS);
   });
   it('scroll speed rises slowly over time', () => {
     const start = playing(1);

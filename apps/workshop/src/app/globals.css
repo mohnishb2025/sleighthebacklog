@@ -1,0 +1,60 @@
+@import "tailwindcss";
+
+@theme {
+  --color-night: #0B1026;
+  --color-deep: #141B3D;
+  --color-snow: #F2F4FF;
+  --color-lamp: #F5B942;
+  --color-pine: #2E8B57;
+  --color-krampus: #E5484D;
+  --color-muted: #8C95BA;
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-pixel: var(--font-press-start), monospace;
+}
+
+html,
+body {
+  background: var(--color-night);
+  color: var(--color-snow);
+}
+
+h1,
+h2,
+h3 {
+  font-family: var(--font-pixel);
+  letter-spacing: 0.02em;
+}
+
+@keyframes stamp {
+  0% {
+    transform: scale(2.4) rotate(-18deg);
+    opacity: 0;
+  }
+  60% {
+    transform: scale(0.92) rotate(-12deg);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1) rotate(-12deg);
+    opacity: 1;
+  }
+}
+
+.stamp {
+  display: inline-block;
+  border: 3px solid var(--color-krampus);
+  color: var(--color-krampus);
+  font-family: var(--font-pixel);
+  padding: 0.35rem 0.6rem;
+  transform: rotate(-12deg);
+  animation: stamp 0.45s ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}

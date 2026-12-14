@@ -126,6 +126,29 @@ export class Git {
     await this.ok(cwd, ['-c', 'credential.helper=', '-c', 'credential.helper=!gh auth git-credential', 'push', '-u', remote, branch]);
   }
 
+  /**
+   * Merges `ref` (normally origin/main) into the current branch. A clean merge commits at once; a conflicted one is
+   * left in progress with conflict markers in the files, which are returned so the elf can resolve them.
+   */
+  async mergeLatest(cwd: string, ref: string): Promise<{ conflicts: string[] }> {
+    const res = await this.run(cwd, ['merge', '--no-edit', ref]);
+    if (res.code === 0) return { conflicts: [] };
+    const conflicts = (await this.ok(cwd, ['diff', '--name-only', '--diff-filter=U'])).split('\n').map((f) => f.trim()).filter(Boolean);
+    if (conflicts.length === 0) {
+      throw new GitError(`git merge ${ref} ${res.timedOut ? 'timed out' : `exited with code ${res.code}`}: ${tail(res.stderr || res.stdout, 6, 600)}`);
+    }
+    return { conflicts };
+  }
+
+  /** Files that still contain git conflict markers. */
+  async filesWithConflictMarkers(cwd: string, files: string[]): Promise<string[]> {
+    return files.filter((f) => {
+      const full = path.join(cwd, f);
+      if (!fs.existsSync(full)) return false;
+      return /^(<{7}|>{7})( |$)/m.test(fs.readFileSync(full, 'utf8'));
+    });
+  }
+
   async diffStat(cwd: string, base: string): Promise<string> {
     return this.ok(cwd, ['diff', '--shortstat', `${base}...HEAD`]);
   }

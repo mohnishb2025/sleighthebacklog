@@ -1,0 +1,23 @@
+{
+  "name": "krampus",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "Night Workshop playtester: writes a playtest with a droid, plays the preview with Playwright, records a replay GIF and posts the verdict.",
+  "scripts": {
+    "start": "tsx src/cli.ts",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "tsx": "^4.23.16",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "discord.js": "^14.28.1",
+    "gifenc": "^1.0.3",
+    "playwright": "^1.66.0"
+  }
+}

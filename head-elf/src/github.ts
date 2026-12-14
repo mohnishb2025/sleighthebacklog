@@ -128,7 +128,15 @@ export class GitHub {
   /** Polls GitHub deployments for the commit until a preview succeeds; null after `maxWaitMs`. */
   async waitForPreviewUrl(
     sha: string,
-    opts: { intervalMs: number; maxWaitMs: number; project?: string; signal?: AbortSignal; onPoll?: (n: number) => void },
+    opts: {
+      intervalMs: number;
+      maxWaitMs: number;
+      project?: string;
+      signal?: AbortSignal;
+      onPoll?: (n: number) => void;
+      /** Another way to find the preview (Vercel itself), tried on every poll where GitHub has none. */
+      fallback?: () => Promise<string | null>;
+    },
   ): Promise<string | null> {
     const deadline = Date.now() + opts.maxWaitMs;
     for (let poll = 1; ; poll++) {
@@ -143,6 +151,14 @@ export class GitHub {
         if (url) return url;
       } catch (err) {
         if (opts.signal?.aborted) throw err;
+      }
+      if (opts.fallback) {
+        try {
+          const url = await opts.fallback();
+          if (url) return url;
+        } catch (err) {
+          if (opts.signal?.aborted) throw err;
+        }
       }
       if (Date.now() + opts.intervalMs > deadline) return null;
       await sleep(opts.intervalMs, opts.signal);

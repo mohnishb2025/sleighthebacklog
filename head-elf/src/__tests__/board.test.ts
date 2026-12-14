@@ -6,6 +6,7 @@ import {
   findMessage,
   isClaimedBy,
   parseBoardOutput,
+  parseTaskList,
   parseThread,
   type BoardRunner,
 } from '../board.ts';
@@ -43,6 +44,14 @@ describe('Board JSON parsing', () => {
     expect(findMessage(bare)?.id).toBe(bare.id);
     expect(findMessage({ tasks: [{ message: bare, replies: 0 }] })?.id).toBe(bare.id);
     expect(findMessage({ outcome: 'none' })).toBeNull();
+  });
+
+  it('parses a task list oldest first', () => {
+    const root = JSON.parse(CREATED).task;
+    const newer = { ...root, id: 'msg_b_1', createdAt: '2026-12-13T10:00:00Z' };
+    const older = { ...root, id: 'msg_a_1', createdAt: '2026-12-13T09:00:00Z' };
+    expect(parseTaskList({ tasks: [{ message: newer, replies: 0 }, { message: older, replies: 2 }], cursor: 'c' }).map((t) => t.id)).toEqual(['msg_a_1', 'msg_b_1']);
+    expect(parseTaskList({ tasks: [] })).toEqual([]);
   });
 
   it('parses a thread', () => {
@@ -117,6 +126,14 @@ describe('Board commands', () => {
       ['tasks', 'block', 'b1', 'needs a human', '--json'],
       ['tasks', 'renew', 'b1', '--as', 'elf-sprocket', '--lease', '15m', '--json'],
     ]);
+  });
+
+  it('lists tasks by state and label', async () => {
+    const root = JSON.parse(CREATED).task;
+    const { board, calls } = fake([res(JSON.stringify({ tasks: [{ message: root, replies: 0 }] }))]);
+    const tasks = await board.listTasks('workshop/nice-list', { state: 'ready', label: 'kind=build' });
+    expect(tasks.map((t) => t.id)).toEqual([root.id]);
+    expect(calls).toEqual([['tasks', 'workshop/nice-list', '--state', 'ready', '--label', 'kind=build', '--json']]);
   });
 
   it('claimReady returns the task, or null when nothing is ready', async () => {
