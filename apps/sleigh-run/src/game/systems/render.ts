@@ -1,4 +1,4 @@
-import { HEIGHT, PALETTE, PLAYER_HALF_W, PRESENT_SIZE, WIDTH } from '../constants';
+import { HEIGHT, PALETTE, PLAYER_HALF_W, PRESENT_SIZE, SLED_WIDTH, WIDTH } from '../constants';
 import { createRng } from '../rng';
 import type { GameState, Present, Roof, Tree } from '../state';
 
@@ -53,6 +53,9 @@ function hash(a: number, b: number, c: number): number {
   return (h >>> 0) / 4294967296;
 }
 
+/** Thickness of the snow lying on the ground line, px. */
+const GROUND_SNOW_DEPTH = 6;
+
 export const FONT = 'ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace';
 
 /** Draws the whole frame from state. Never mutates state. */
@@ -60,6 +63,8 @@ export function render(ctx: CanvasRenderingContext2D, state: GameState): void {
   ctx.save();
   drawSky(ctx, state);
   drawFarHouses(ctx, state);
+  drawSled(ctx, state);
+  drawGround(ctx, state);
   for (const tree of state.trees) drawTree(ctx, tree);
   for (const roof of state.roofs) drawRoof(ctx, roof);
   for (const present of state.presents) drawPresent(ctx, present, state.tick);
@@ -182,20 +187,29 @@ function drawRoof(ctx: CanvasRenderingContext2D, roof: Roof): void {
   }
 }
 
+function drawGround(ctx: CanvasRenderingContext2D, state: GameState): void {
+  ctx.fillStyle = PALETTE.snow;
+  ctx.fillRect(0, state.groundY - GROUND_SNOW_DEPTH, WIDTH, GROUND_SNOW_DEPTH);
+}
+
 function drawTree(ctx: CanvasRenderingContext2D, tree: Tree): void {
   const { width: w, height: h, baseY } = tree;
   if (tree.x > WIDTH || tree.x + w < 0) return;
   const cx = tree.x + w / 2;
   const trunkH = h * 0.14;
+  const foliageBottom = baseY - trunkH;
+  // The star sits on the tip, so the whole drawing stays inside tree.y .. tree.baseY.
+  const foliageTop = tree.y + 6;
+  const tierStep = 0.6;
+  const tierH = (foliageBottom - foliageTop) / (1 + 2 * tierStep);
 
   ctx.fillStyle = '#6B4423';
-  ctx.fillRect(cx - w * 0.07, baseY - trunkH, w * 0.14, trunkH + 1);
+  ctx.fillRect(cx - w * 0.07, foliageBottom - 1, w * 0.14, trunkH + 1);
 
   // Three stacked tiers, widest at the bottom.
   ctx.fillStyle = tree.color;
-  const tierH = (h - trunkH) * 0.5;
   for (let i = 0; i < 3; i++) {
-    const bottom = baseY - trunkH - i * tierH * 0.65;
+    const bottom = foliageBottom - i * tierH * tierStep;
     const half = (w / 2) * (1 - i * 0.28);
     ctx.beginPath();
     ctx.moveTo(cx - half, bottom);
@@ -206,21 +220,20 @@ function drawTree(ctx: CanvasRenderingContext2D, tree: Tree): void {
   }
 
   ctx.fillStyle = PALETTE.red;
-  ctx.fillRect(cx - 9, baseY - trunkH - 7, 5, 5);
+  ctx.fillRect(cx - 12, foliageBottom - 9, 5, 5);
+  ctx.fillRect(cx - 3, foliageBottom - 2 * tierH * tierStep - 10, 5, 5);
   ctx.fillStyle = PALETTE.amber;
-  ctx.fillRect(cx + 5, baseY - trunkH - 20, 5, 5);
-  ctx.fillRect(cx - 3, baseY - h * 0.62, 5, 5);
+  ctx.fillRect(cx + 4, foliageBottom - tierH * tierStep - 10, 5, 5);
   ctx.beginPath();
-  ctx.arc(cx, baseY - h + 1, 4, 0, Math.PI * 2);
+  ctx.arc(cx, tree.y + 5, 4, 0, Math.PI * 2);
   ctx.fill();
 
-  // Snow drift on the ground around the trunk.
+  // Snow banked up around the trunk where it meets the ground.
   ctx.fillStyle = PALETTE.snow;
   ctx.beginPath();
-  ctx.ellipse(cx, baseY, w * 0.45, 6, 0, Math.PI, Math.PI * 2);
+  ctx.ellipse(cx, baseY, w * 0.45, GROUND_SNOW_DEPTH + 3, 0, Math.PI, Math.PI * 2);
   ctx.fill();
 }
-
 function drawPresent(ctx: CanvasRenderingContext2D, present: Present, tick: number): void {
   const bob = Math.sin(tick * 0.08 + present.id) * 3;
   const s = PRESENT_SIZE;
@@ -235,6 +248,52 @@ function drawPresent(ctx: CanvasRenderingContext2D, present: Present, tick: numb
   ctx.ellipse(x + s / 2 - 5, y - 3, 5, 3, -0.5, 0, Math.PI * 2);
   ctx.ellipse(x + s / 2 + 5, y - 3, 5, 3, 0.5, 0, Math.PI * 2);
   ctx.fill();
+}
+
+function drawSled(ctx: CanvasRenderingContext2D, state: GameState): void {
+  const s = state.sled;
+  if (!s.active) return;
+  const w = SLED_WIDTH / 2;
+
+  ctx.save();
+  ctx.translate(s.x, s.y);
+
+  // Speed streaks trailing behind (to the right, since it flies left).
+  ctx.strokeStyle = PALETTE.snow;
+  ctx.lineWidth = 2;
+  ctx.lineCap = 'round';
+  ctx.globalAlpha = 0.35;
+  ctx.beginPath();
+  for (let i = 0; i < 3; i++) {
+    const y = -6 + i * 8;
+    ctx.moveTo(w + 6, y);
+    ctx.lineTo(w + 46 + i * 14, y);
+  }
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+
+  // Body with a curled front on the left.
+  ctx.fillStyle = PALETTE.pine;
+  ctx.beginPath();
+  ctx.moveTo(w, -8);
+  ctx.lineTo(-w + 10, -8);
+  ctx.quadraticCurveTo(-w - 2, -10, -w, -16);
+  ctx.quadraticCurveTo(-w - 10, -10, -w, 4);
+  ctx.lineTo(w - 4, 6);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = PALETTE.amber;
+  ctx.fillRect(-w + 8, -4, SLED_WIDTH - 16, 3);
+
+  ctx.strokeStyle = PALETTE.muted;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(w, 11);
+  ctx.lineTo(-w + 2, 11);
+  ctx.quadraticCurveTo(-w - 8, 11, -w - 6, 4);
+  ctx.stroke();
+
+  ctx.restore();
 }
 
 function drawSleigh(ctx: CanvasRenderingContext2D, state: GameState): void {

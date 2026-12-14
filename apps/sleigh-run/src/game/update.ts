@@ -3,6 +3,7 @@ import { createInitialState, type GameState } from './state';
 import { collisions } from './systems/collisions';
 import { movement } from './systems/movement';
 import { score } from './systems/score';
+import { sled } from './systems/sled';
 import { spawn } from './systems/spawn';
 
 /** Restart: a fresh run with the same seed, already flying. */
@@ -43,5 +44,6 @@ export function update(state: GameState, input: StepInput, dt: number): GameStat
   next = spawn(next, input, dt);
   next = score(next, input, dt);
   next = collisions(next, input, dt);
+  next = sled(next, input, dt);
   return next;
 }

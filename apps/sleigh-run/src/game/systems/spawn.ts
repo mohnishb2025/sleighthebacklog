@@ -20,7 +20,7 @@ const CULL_MARGIN = 40;
 const PRESENT_TOP = 90;
 const PRESENT_ROOF_CLEARANCE = 50;
 
-/** Removes off-screen roofs and presents and spawns new ones ahead. */
+/** Removes off-screen roofs, presents and trees and spawns new ones ahead. */
 export function spawn(state: GameState, _input: StepInput, _dt: number): GameState {
   const roofs = state.roofs.filter((r) => r.x + r.width > -CULL_MARGIN);
   const presents = state.presents.filter((p) => p.x > -CULL_MARGIN);
@@ -28,7 +28,22 @@ export function spawn(state: GameState, _input: StepInput, _dt: number): GameSta
   return fillWorld({ ...state, roofs, presents, trees });
 }
 
-/** Appends roofs (and presents in the gaps) until the world reaches past the right edge. */
+/** A tree whose trunk base rests on the ground line, with its left edge at x. */
+export function plantTree(id: number, x: number, groundY: number): Tree {
+  const baseY = groundY;
+  return {
+    id,
+    x,
+    y: baseY - TREE_HEIGHT,
+    width: TREE_WIDTH,
+    height: TREE_HEIGHT,
+    baseY,
+    color: PALETTE.pine,
+    planted: baseY === groundY,
+  };
+}
+
+/** Appends roofs (with a tree and maybe a present in each gap) until the world reaches past the right edge. */
 export function fillWorld(state: GameState): GameState {
   const rng = createRng(state.rngState);
   const roofs: Roof[] = [...state.roofs];
@@ -67,16 +82,7 @@ export function fillWorld(state: GameState): GameState {
 
     // Placed from the gap alone, not the PRNG, so trees do not shift the roof layout for a seed.
     // ROOF_MIN_GAP > TREE_WIDTH, so every gap has room for a tree on the ground.
-    trees.push({
-      id: nextId++,
-      x: lastRight + (gap - TREE_WIDTH) / 2,
-      y: state.groundY - TREE_HEIGHT,
-      width: TREE_WIDTH,
-      height: TREE_HEIGHT,
-      baseY: state.groundY,
-      color: PALETTE.pine,
-      planted: true,
-    });
+    trees.push(plantTree(nextId++, lastRight + (gap - TREE_WIDTH) / 2, state.groundY));
 
     const id = nextId++;
     const roof: Roof = { id, x, width, height, chimney };

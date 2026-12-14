@@ -1,5 +1,6 @@
 import { BASE_SPEED, GROUND_Y, PLAYER_START_Y, PLAYER_X } from './constants';
 import { seedToRngState } from './rng';
+import { launchSled } from './systems/sled';
 import { fillWorld } from './systems/spawn';
 
 export type GameStatus = 'title' | 'playing' | 'gameover';
@@ -61,7 +62,22 @@ export interface Settings {
   reducedMotion: boolean;
 }
 
-/** Visual effect state. Empty in the base game. */
+/** A sled that zooms past in the sky, right to left. Decorative: it has no hitbox. */
+export interface Sled {
+  /** True while the sled is on screen. */
+  active: boolean;
+  /** Centre. Moves left at a constant speed while active. */
+  x: number;
+  y: number;
+  /** Horizontal velocity in px/s, negative is left. */
+  vx: number;
+  /** Time left before the next sled appears; only counts down while none is active. */
+  cooldownMs: number;
+  /** How many sleds have appeared this run. */
+  count: number;
+}
+
+/** Visual effect state. */
 export type Fx = Record<string, never>;
 
 /** UI overlay state. */
@@ -92,15 +108,17 @@ export interface GameState {
   /** Seed the run was created from; R restarts with the same seed. */
   seed: number;
   rngState: number;
-  /** Next id for spawned roofs and presents. */
+  /** Next id for spawned roofs, presents and trees. */
   nextId: number;
-  /** y of the ground line (the canvas bottom), where trees are planted. */
+  /** y of the ground line (the canvas bottom, where the roofs also stand); trees are planted on it. */
   groundY: number;
   player: Player;
   roofs: Roof[];
   presents: Present[];
   /** Christmas trees on the ground, one in each gap between roofs. */
   trees: Tree[];
+  /** The background sled. On screen from the start; moves only while playing. */
+  sled: Sled;
   settings: Settings;
   fx: Fx;
   ui: Ui;
@@ -130,6 +148,7 @@ export function createInitialState(seed: number): GameState {
     presents: [],
     trees: [],
     settings: { reducedMotion: false },
+    sled: launchSled(seed, 1),
     fx: {},
     ui: { overlay: null, buttons: [] },
   };
