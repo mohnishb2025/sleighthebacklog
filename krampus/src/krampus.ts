@@ -233,6 +233,15 @@ export async function runLoop(deps: Deps, signal: AbortSignal): Promise<void> {
         log(PROFILE, `${task.id}: ${outcome.status}`);
         continue;
       }
+      // `claim --ready` can answer nothing_ready while the list shows ready playtests (seen for wishes made in the
+      // live Workshop form). Fall back to a listed ready playtest and claim it by id.
+      const ready = await deps.board.listTasks(deps.config.channel, { state: 'ready', label: 'kind=playtest', limit: 10 });
+      const next = ready.at(-1);
+      if (next) {
+        const outcome = await playOnce(deps, next.id);
+        log(PROFILE, `${next.id}: ${outcome.status}`);
+        continue;
+      }
     } catch (err) {
       if (signal.aborted) break;
       logError(PROFILE, errorMessage(err));
