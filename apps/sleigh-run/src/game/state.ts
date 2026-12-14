@@ -63,6 +63,31 @@ export interface Settings {
   reducedMotion: boolean;
 }
 
+export type CoalPhase = 'idle' | 'warning' | 'firing';
+
+/** A lump of coal floating in the sky above a roof. Touching it ends the run; now and then it fires a beam across the screen. */
+export interface Coal {
+  id: number;
+  /** Centre, canvas px. Scrolls with the world. */
+  x: number;
+  y: number;
+  /** Half-size of the square hitbox, px. */
+  radius: number;
+  /**
+   * idle: a harmless ember. warning: glowing, about to fire (the warning animation).
+   * firing: a fire beam spans the whole screen width at y; touching it ends the run.
+   */
+  phase: CoalPhase;
+  /** ms left in the current phase. While idle it only counts down when the coal is on screen. */
+  phaseMs: number;
+  /** Warning progress, 0..1: 0 while idle, rises through the warning, 1 while firing. */
+  charge: number;
+  /** How many beams this coal has fired. */
+  fired: number;
+}
+
+/** Why the last run ended. */
+export type GameoverReason = 'roof' | 'fell' | 'coal' | 'fire';
 /** A sled that zooms past in the sky, right to left. Decorative: it has no hitbox. */
 export interface Sled {
   /** True while the sled is on screen. */
@@ -128,7 +153,7 @@ export interface GameState {
   /** Seed the run was created from; R restarts with the same seed. */
   seed: number;
   rngState: number;
-  /** Next id for spawned roofs, presents and trees. */
+  /** Next id for spawned roofs, presents, trees and coals. */
   nextId: number;
   /** y of the ground line (the canvas bottom, where the roofs also stand); trees are planted on it. */
   groundY: number;
@@ -137,6 +162,10 @@ export interface GameState {
   presents: Present[];
   /** Christmas trees on the ground, one in each gap between roofs. */
   trees: Tree[];
+  /** Coals floating above the roofs. Deadly to touch; each one fires a screen-wide beam now and then. */
+  coals: Coal[];
+  /** What ended the run; null while it has not ended. */
+  gameoverReason: GameoverReason | null;
   /** The background sled. On screen from the start; moves only while playing. */
   sled: Sled;
   settings: Settings;
@@ -167,6 +196,8 @@ export function createInitialState(seed: number): GameState {
     ],
     presents: [],
     trees: [],
+    coals: [],
+    gameoverReason: null,
     settings: { reducedMotion: false },
     sled: launchSled(seed, 1),
     fx: { stars: createStars(seed) },

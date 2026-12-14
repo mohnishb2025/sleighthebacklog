@@ -15,7 +15,7 @@ const stepSled = (s: GameState, n = 1): GameState => {
 function flyN(s: GameState, n: number, onStep?: (prev: GameState, next: GameState) => void): GameState {
   for (let i = 0; i < n; i++) {
     const keepUp = s.player.cooldownMs === 0 && s.player.y > 200;
-    const next = step({ ...s, roofs: [] }, keepUp ? pressing('flap') : NO_INPUT);
+    const next = step({ ...s, roofs: [], coals: [] }, keepUp ? pressing('flap') : NO_INPUT);
     onStep?.(s, next);
     s = next;
   }
