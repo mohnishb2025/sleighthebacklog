@@ -37,9 +37,9 @@ function quote(elf: Elf, bid: Bid | null): Quote {
 describe('elves.json', () => {
   it('has the three market elves', () => {
     expect(elves.map((e) => [e.name, e.profile, e.droidModelId])).toEqual([
-      ['Tinsel', 'elf-tinsel', 'claude-haiku-4-5-20251001'],
-      ['Sprocket', 'elf-sprocket', 'claude-sonnet-5'],
-      ['Holly', 'elf-holly', 'claude-opus-5-5'],
+      ['Tinsel', 'elf-tinsel', 'anthropic/claude-sonnet-5.5'],
+      ['Sprocket', 'elf-sprocket', 'anthropic/claude-opus-5.5'],
+      ['Holly', 'elf-holly', 'anthropic/claude-fable-5.2'],
     ]);
     expect(elves.map((e) => e.tagline)).toEqual(['Quick hands, cheap rates.', 'Steady work, fair price.', 'Expensive. Rarely wrong.']);
     expect(baselineElf(elves).name).toBe('Holly');

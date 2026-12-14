@@ -161,6 +161,22 @@ async function say(deps: Deps, threadId: string, kind: 'verdict' | 'shipped' | '
   );
 }
 
+/** True when GitHub says the PR cannot merge into its base because of conflicts. Waits briefly while GitHub computes it. */
+async function prConflicts(deps: Deps, prUrl: string): Promise<boolean> {
+  for (let i = 0; i < 4; i++) {
+    try {
+      const view = extractJson(await gh(deps, ['pr', 'view', prUrl, '--json', 'mergeable']));
+      const mergeable = isRecord(view) ? view.mergeable : undefined;
+      if (mergeable === 'CONFLICTING') return true;
+      if (mergeable === 'MERGEABLE') return false;
+    } catch (err) {
+      logError(PROFILE, `could not read mergeable state of ${prUrl}: ${errorMessage(err)}`);
+    }
+    await sleep(3_000);
+  }
+  return false;
+}
+
 async function ship(deps: Deps, t: PlaytestTarget): Promise<string | null> {
   if (!t.prUrl) throw new Error('PASS but the preview reply has no prUrl to merge');
   await gh(deps, ['pr', 'merge', t.prUrl, '--squash', '--delete-branch']);
@@ -170,8 +186,14 @@ async function ship(deps: Deps, t: PlaytestTarget): Promise<string | null> {
   return merge;
 }
 
-async function retryOrGiveUp(deps: Deps, t: PlaytestTarget, v: Verdict): Promise<{ buildTaskId: string; playtestTaskId: string } | null> {
-  if (t.attempt >= MAX_ATTEMPTS) {
+async function retryOrGiveUp(
+  deps: Deps,
+  t: PlaytestTarget,
+  v: Verdict,
+  opts: { ignoreLimit?: boolean } = {},
+): Promise<{ buildTaskId: string; playtestTaskId: string } | null> {
+  // A merge conflict is not the elf's fault, so it may go past the attempt limit.
+  if (!opts.ignoreLimit && t.attempt >= MAX_ATTEMPTS) {
     await deps.board.block(t.buildTaskId, 'needs a human').catch((err) => logError(PROFILE, `could not block ${t.buildTaskId}: ${errorMessage(err)}`));
     log(PROFILE, `attempt ${t.attempt} of ${MAX_ATTEMPTS} failed; ${t.buildTaskId} needs a human`);
     return null;
@@ -280,6 +302,23 @@ export async function playOnce(deps: Deps, playtestTaskId: string, opts: { alrea
       return { status: 'blocked', reason: v.reason ?? 'unknown' };
     }
     if (v.verdict === 'PASS') {
+      if (t.prUrl && (await prConflicts(deps, t.prUrl))) {
+        // Another toy shipped while this one was in the workshop. Send it back so Head Elf merges main and the elf
+        // resolves the conflicts; never merge by hand here.
+        const conflict: Verdict = {
+          ...v,
+          verdict: 'BROKEN',
+          assertions: [
+            ...v.assertions,
+            { name: 'Merge: the PR merges cleanly into main', pass: false, detail: 'GitHub reports merge conflicts with main (another toy shipped first). Merge main and resolve the conflicts, keeping both features.' },
+          ],
+        };
+        log(scope, 'PASS, but the PR conflicts with main; sending it back to merge main');
+        await say(deps, t.buildTaskId, 'verdict', t.toyId, 'Krampus: PASS, but the PR conflicts with main. Sent back to merge main.', conflict);
+        await board.fail(playtestTaskId, 'PR conflicts with main', { as: PROFILE });
+        finished = true;
+        return { status: 'broken', verdict: conflict, retry: await retryOrGiveUp(deps, t, conflict, { ignoreLimit: true }) };
+      }
       // Ship first: a Board claim problem must never block a merge Krampus has approved.
       finished = true;
       const mergeCommit = await ship(deps, t);

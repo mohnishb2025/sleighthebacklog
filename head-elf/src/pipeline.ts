@@ -98,6 +98,8 @@ interface Ctx {
   wish?: Wish;
   scratch?: string;
   startSha?: string;
+  /** Files left in conflict after merging the latest base branch into this toy branch. */
+  conflicts?: string[];
   droid?: DroidResult;
   resumed?: boolean;
   summary?: string;
@@ -245,6 +247,26 @@ async function prepareWorktree(ctx: Ctx): Promise<void> {
   });
   ctx.scratch = await ctx.git.scratchDir(ctx.worktree);
   log(ctx.scope, `worktree ${how}: ${ctx.worktree} on ${ctx.branch}`);
+  // Other toys may have shipped since this branch started. Bring their changes in now so the PR can merge cleanly.
+  const base = `${config.remote}/${config.baseBranch}`;
+  const { conflicts } = await ctx.git.mergeLatest(ctx.worktree, base);
+  ctx.conflicts = conflicts;
+  log(ctx.scope, conflicts.length > 0 ? `merged ${base}: conflicts in ${conflicts.join(', ')} for the elf to resolve` : `merged ${base}: clean`);
+}
+
+/** Extra instructions for the elf when merging the latest base branch left conflicts. */
+export function conflictInstructions(files: string[], baseBranch: string): string {
+  return [
+    '',
+    '## First: resolve merge conflicts',
+    '',
+    `Other toys shipped to ${baseBranch} while this one was being built. Head Elf merged ${baseBranch} into this branch and git left conflicts in:`,
+    '',
+    ...files.map((f) => `- ${f}`),
+    '',
+    'Before anything else, resolve every conflict so that both this toy and the features already on main keep working. Remove every conflict marker (<<<<<<<, =======, >>>>>>>). Do not run git commands; Head Elf commits the merge.',
+    '',
+  ].join('\n');
 }
 
 async function pnpm(ctx: Ctx, args: string[], timeoutMs: number): Promise<CheckResult> {
@@ -279,11 +301,12 @@ async function runElf(ctx: Ctx): Promise<void> {
       branch: ctx.branch,
       attempt: ctx.attempt,
       findings: ctx.opts.findings,
-    }),
+    }) + (ctx.conflicts && ctx.conflicts.length > 0 ? conflictInstructions(ctx.conflicts, config.baseBranch) : ''),
     'utf8',
   );
   ctx.startSha = await ctx.git.headSha(ctx.worktree);
-  if (ctx.task?.labels.resume === '1' && (await hasEarlierWork(ctx))) {
+  const hasConflicts = (ctx.conflicts?.length ?? 0) > 0;
+  if (!hasConflicts && ctx.task?.labels.resume === '1' && (await hasEarlierWork(ctx))) {
     ctx.resumed = true;
     ctx.summary = `Resumed ${elf.name}'s earlier build on ${ctx.branch} (no new droid run)`;
     log(ctx.scope, ctx.summary);
@@ -329,6 +352,10 @@ async function hasWork(ctx: Ctx): Promise<boolean> {
 // Step 9
 async function commitAndPush(ctx: Ctx): Promise<void> {
   const { config, elf } = ctx.deps;
+  if (ctx.conflicts && ctx.conflicts.length > 0) {
+    const left = await ctx.git.filesWithConflictMarkers(ctx.worktree, ctx.conflicts);
+    if (left.length > 0) throw new Error(`${elf.name} left merge conflict markers in ${left.join(', ')}`);
+  }
   if (await ctx.git.isDirty(ctx.worktree)) {
     await ctx.git.commitAll(ctx.worktree, `Toy: ${ctx.wish?.title} (${elf.name})`);
   } else {
