@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
-import type { Metrics, RosterEntry, ToyView, VerdictView } from '@/lib/derive';
+import { formatCredits, type Metrics, type RosterEntry, type ToyView, type VerdictView } from '@/lib/derive';
 import { STATE_META, StateBadge } from './StateBadge';
 import { WishModal } from './WishModal';
 
@@ -163,6 +163,12 @@ function Workbench({ toy }: { toy: ToyView }) {
         <p className="mb-1 text-xs text-muted">Latest progress</p>
         <p>{toy.latestProgress ?? 'No progress posted yet.'}</p>
       </div>
+      {toy.cost && toy.cost.total > 0 && (
+        <p className="text-xs text-muted">
+          Real cost: <span className="text-snow">{formatCredits(toy.cost.total)} Factory credits</span> (quotes {formatCredits(toy.cost.quotes)} ·
+          build {formatCredits(toy.cost.builds)} · playtest {formatCredits(toy.cost.playtests)})
+        </p>
+      )}
       <div className="flex flex-wrap gap-3 text-sm">
         {toy.prUrl && (
           <a className="text-lamp underline" href={toy.prUrl} target="_blank" rel="noreferrer">
@@ -233,6 +239,7 @@ function Roster({ roster }: { roster: RosterEntry[] }) {
               <strong>{r.elf}</strong>
               <span className="ml-2 text-xs text-muted">
                 won {r.won} · passed {r.passed} · broken {r.broken}
+                {r.builds > 0 && ` · avg build ${formatCredits(r.buildCredits / r.builds)} cr`}
               </span>
             </span>
             <strong className={r.gold >= 100 ? 'text-lamp' : 'text-krampus'}>{r.gold}g</strong>
@@ -262,6 +269,10 @@ function MetricsBar({ metrics }: { metrics: Metrics | null }) {
       <div className={cell}>
         <span className="text-muted">avg wish→ship </span>
         <strong>{metrics?.avgMinutesToShip != null ? `${metrics.avgMinutesToShip} min` : '–'}</strong>
+      </div>
+      <div className={cell}>
+        <span className="text-muted">Factory credits </span>
+        <strong>{metrics?.creditsUsed ? formatCredits(metrics.creditsUsed) : '–'}</strong>
       </div>
     </footer>
   );

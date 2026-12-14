@@ -142,8 +142,8 @@ export interface WritePlaytestOptions extends Omit<AuthorArgs, 'promptFile' | 'c
   signal?: AbortSignal;
 }
 
-/** Runs the Krampus droid in its sealed workspace and returns the path of the playtest.ts it wrote. */
-export async function writePlaytest(execFn: ExecFn, opts: WritePlaytestOptions): Promise<string> {
+/** Runs the Krampus droid in its sealed workspace; returns the playtest.ts it wrote and the Factory credits it used. */
+export async function writePlaytest(execFn: ExecFn, opts: WritePlaytestOptions): Promise<{ file: string; credits: number | null }> {
   prepareWorkspace(opts.workspaceDir, opts.testingMdPath, opts.wish, opts.context);
   const promptFile = `${opts.workspaceDir}.prompt.md`;
   fs.writeFileSync(promptFile, authorPrompt(opts.wish));
@@ -159,7 +159,7 @@ export async function writePlaytest(execFn: ExecFn, opts: WritePlaytestOptions):
   if (parsed.isError) throw new Error(`the Krampus droid reported an error: ${oneLine(parsed.result, 400)}`);
   const file = path.join(opts.workspaceDir, 'playtest.ts');
   if (!fs.existsSync(file)) throw new Error('the Krampus droid finished without writing playtest.ts');
-  return file;
+  return { file, credits: parsed.credits };
 }
 
 export async function loadPlaytest(file: string): Promise<PlaytestFn> {

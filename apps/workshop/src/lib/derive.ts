@@ -25,6 +25,24 @@ export interface RosterEntry {
   won: number;
   passed: number;
   broken: number;
+  /** Factory credits spent on this elf's builds, and how many builds reported them. */
+  buildCredits: number;
+  builds: number;
+}
+
+/** Real cost of a toy in Factory credits, as reported by droid on Board replies. */
+export interface ToyCost {
+  quotes: number;
+  builds: number;
+  playtests: number;
+  total: number;
+}
+
+/** 1234 -> "1.2k", 2_500_000 -> "2.5M". */
+export function formatCredits(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(n >= 100_000 ? 0 : 1)}k`;
+  return String(Math.round(n));
 }
 
 export interface BoardAttachment {
@@ -106,6 +124,9 @@ export interface ToyView {
   /** Auctions won on this toy, one per build attempt that went to market. */
   awards: { elf: string; gold: number | null; attempt: number }[];
   ledger: LedgerEntry[];
+  cost: ToyCost;
+  /** Factory credits per build, by the elf that built it. */
+  buildCosts: { elf: string; credits: number }[];
   latestProgress: string | null;
   progress: string[];
   prUrl: string | null;
@@ -130,6 +151,8 @@ export interface Metrics {
   inProgress: number;
   krampusCatches: number;
   avgMinutesToShip: number | null;
+  /** Factory credits reported across all toys (quotes, builds, playtests). */
+  creditsUsed: number;
 }
 
 export interface ToyGroup {
@@ -349,6 +372,25 @@ export function deriveToy(group: ToyGroup): ToyDetail {
     return [{ elf: award.elf, bid: award.gold, delta, verdict: v.verdict, attempt: r.attempt, at: r.msg.createdAt }];
   });
 
+  // Real cost: the Factory credits droid reported for each quote, build and playtest.
+  const creditsOf = (payload: Record<string, unknown> | null): number => {
+    if (!payload) return 0;
+    const direct = num(payload.factoryCredits);
+    if (direct !== null) return direct;
+    const usage = isRecord(payload.droidUsage) ? num(payload.droidUsage.factory_credits) : null;
+    return usage ?? 0;
+  };
+  const buildCosts = ofKind('preview').flatMap((r) => {
+    const { payload } = parseReply(r.msg.text);
+    const credits = creditsOf(payload);
+    const elf = (payload && str(payload.elf)) ?? who(r.msg);
+    return credits > 0 ? [{ elf, credits }] : [];
+  });
+  const quoteCredits = ofKind('bid').reduce((n, r) => n + creditsOf(parseReply(r.msg.text).payload), 0);
+  const buildCredits = buildCosts.reduce((n, b) => n + b.credits, 0);
+  const playtestCredits = ofKind('verdict').reduce((n, r) => n + creditsOf(parseReply(r.msg.text).payload), 0);
+  const cost: ToyCost = { quotes: quoteCredits, builds: buildCredits, playtests: playtestCredits, total: quoteCredits + buildCredits + playtestCredits };
+
   const progress = ofKind('progress').map((r) => parseReply(r.msg.text).headline);
   const progressMsgs = ofKind('progress');
 
@@ -443,6 +485,8 @@ export function deriveToy(group: ToyGroup): ToyDetail {
     bids,
     awards,
     ledger,
+    cost,
+    buildCosts,
     latestProgress: progress.at(-1) ?? null,
     progress: progress.slice(-5),
     prUrl,
@@ -477,17 +521,26 @@ export function computeMetrics(toys: ToyView[]): Metrics {
     inProgress: toys.filter((t) => IN_PROGRESS.includes(t.state)).length,
     krampusCatches: toys.reduce((n, t) => n + t.verdicts.filter((v) => v.verdict === 'BROKEN').length, 0),
     avgMinutesToShip: durations.length ? Math.round((durations.reduce((a, b) => a + b, 0) / durations.length) * 10) / 10 : null,
+    creditsUsed: toys.reduce((n, t) => n + (t.cost?.total ?? 0), 0),
   };
 }
 
 /** Each elf's gold (starting at 100) and record, from every toy's awards and ledger. Richest first. */
-export function computeRoster(toys: Pick<ToyView, 'awards' | 'ledger'>[]): RosterEntry[] {
-  const roster = new Map<string, RosterEntry>(ROSTER_ELVES.map((elf) => [elf, { elf, gold: STARTING_GOLD, won: 0, passed: 0, broken: 0 }]));
+export function computeRoster(toys: (Pick<ToyView, 'awards' | 'ledger'> & Partial<Pick<ToyView, 'buildCosts'>>)[]): RosterEntry[] {
+  const fresh = (elf: string): RosterEntry => ({ elf, gold: STARTING_GOLD, won: 0, passed: 0, broken: 0, buildCredits: 0, builds: 0 });
+  const roster = new Map<string, RosterEntry>(ROSTER_ELVES.map((elf) => [elf, fresh(elf)]));
   const entry = (elf: string) => {
     let e = roster.get(elf);
-    if (!e) roster.set(elf, (e = { elf, gold: STARTING_GOLD, won: 0, passed: 0, broken: 0 }));
+    if (!e) roster.set(elf, (e = fresh(elf)));
     return e;
   };
+  for (const toy of toys) {
+    for (const b of toy.buildCosts ?? []) {
+      const e = entry(b.elf);
+      e.buildCredits += b.credits;
+      e.builds += 1;
+    }
+  }
   for (const toy of toys) {
     // Tolerate toys derived by an older build (a warm server cache) that have no ledger yet.
     for (const a of toy.awards ?? []) entry(a.elf).won += 1;

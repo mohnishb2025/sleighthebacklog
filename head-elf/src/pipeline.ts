@@ -67,6 +67,8 @@ export interface PreviewPayload {
   modelId: string;
   durationMs: number;
   droidUsage: unknown;
+  /** Factory credits the build's droid run used (null when resumed without a run, or not reported). */
+  factoryCredits: number | null;
   bid: { elf: string; gold: number; confidence: number } | null;
   market: 'on' | 'off';
 }
@@ -516,6 +518,7 @@ async function announcePreview(ctx: Ctx): Promise<PreviewPayload> {
     modelId: elf.droidModelId,
     durationMs: Date.now() - ctx.startedAt,
     droidUsage: ctx.droid?.usage ?? null,
+    factoryCredits: ctx.droid?.credits ?? null,
     bid: ctx.opts.bid ? { elf: ctx.opts.bid.elf, gold: ctx.opts.bid.gold, confidence: ctx.opts.bid.confidence } : null,
     market: ctx.opts.market ?? ctx.deps.config.market,
   };

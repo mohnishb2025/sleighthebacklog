@@ -23,6 +23,8 @@ export interface Quote {
   bid: Bid | null;
   error?: string;
   durationMs: number;
+  /** Factory credits the quote itself cost. */
+  credits?: number | null;
 }
 
 export type MarketMode = 'on' | 'off';
@@ -147,7 +149,7 @@ export async function requestQuote(deps: QuoteDeps, elf: Elf, prompt: string, op
     if (parsed.isError) return fail(`droid error: ${oneLine(parsed.result, 200)}`);
     const bid = parseBid(parsed.result);
     if (!bid) return fail(`invalid bid: ${oneLine(parsed.result, 200)}`);
-    return { elf, bid, durationMs: Date.now() - started };
+    return { elf, bid, durationMs: Date.now() - started, credits: parsed.credits };
   } catch (err) {
     return fail(errorMessage(err));
   } finally {
@@ -378,7 +380,9 @@ export async function runAuction(
         logError('[market]', `could not post the ${kind} reply as ${as} (continuing): ${errorMessage(err)}`);
       }
     };
-    await Promise.all(quotes.filter((q) => q.bid).map((q) => post(q.elf.profile, 'bid', bidHeadline(q.elf, q.bid as Bid), q.bid)));
+    await Promise.all(
+      quotes.filter((q) => q.bid).map((q) => post(q.elf.profile, 'bid', bidHeadline(q.elf, q.bid as Bid), { ...(q.bid as Bid), factoryCredits: q.credits ?? null })),
+    );
     await post('head-elf', 'award', awardHeadline(award), awardPayload(award));
   }
   return { award, quotes, repFallback: opts.market === 'on' && book === null };

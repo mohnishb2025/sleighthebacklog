@@ -261,7 +261,7 @@ export async function dryRun(deps: Deps, playtestTaskId: string): Promise<Verdic
   log(scope, 'sampling state() from the preview');
   const stateSample = await sampleState(t.previewUrl, path.join(config.outputRoot, id, 'state-sample'), config.bypassSecret);
   log(scope, 'writing the playtest with the Krampus droid');
-  const file = await writePlaytest(deps.exec, {
+  const { file } = await writePlaytest(deps.exec, {
     droidPath: config.droidPath,
     workspaceDir: path.join(config.workspaceRoot, id),
     testingMdPath: config.testingMd,
@@ -317,7 +317,7 @@ export async function playOnce(deps: Deps, playtestTaskId: string, opts: { alrea
     log(scope, 'sampling state() from the preview');
     const stateSample = await sampleState(t.previewUrl, path.join(config.outputRoot, id, 'state-sample'), config.bypassSecret);
     log(scope, 'writing the playtest with the Krampus droid');
-    const file = await writePlaytest(deps.exec, {
+    const { file, credits } = await writePlaytest(deps.exec, {
       droidPath: config.droidPath,
       workspaceDir,
       testingMdPath: config.testingMd,
@@ -336,7 +336,7 @@ export async function playOnce(deps: Deps, playtestTaskId: string, opts: { alrea
     fs.writeFileSync(path.join(outDir, 'verdict.json'), JSON.stringify(v, null, 2));
     log(scope, verdictHeadline(v));
 
-    await say(deps, t.buildTaskId, 'verdict', t.toyId, verdictHeadline(v), v, v.gifPath ? [v.gifPath] : undefined);
+    await say(deps, t.buildTaskId, 'verdict', t.toyId, verdictHeadline(v), { ...v, factoryCredits: credits }, v.gifPath ? [v.gifPath] : undefined);
     if (v.verdict !== 'BLOCKED') await commentOnPr(deps, t.prUrl, verdictMarkdown(v, t.buildTaskId), outDir);
 
     if (v.verdict === 'BLOCKED') {

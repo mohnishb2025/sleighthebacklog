@@ -91,10 +91,10 @@ describe('deriveToy', () => {
 describe('computeMetrics', () => {
   it('counts shipped, in progress, Krampus catches and average minutes to ship', () => {
     const toys = deriveAll(ALL).map(toView);
-    expect(computeMetrics(toys)).toEqual({ shipped: 1, inProgress: 1, krampusCatches: 1, avgMinutesToShip: 30 });
+    expect(computeMetrics(toys)).toEqual({ shipped: 1, inProgress: 1, krampusCatches: 1, avgMinutesToShip: 30, creditsUsed: 0 });
   });
 
   it('has no average without shipped toys', () => {
-    expect(computeMetrics([])).toEqual({ shipped: 0, inProgress: 0, krampusCatches: 0, avgMinutesToShip: null });
+    expect(computeMetrics([])).toEqual({ shipped: 0, inProgress: 0, krampusCatches: 0, avgMinutesToShip: null, creditsUsed: 0 });
   });
 });

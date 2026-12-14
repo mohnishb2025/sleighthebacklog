@@ -56,9 +56,9 @@ describe('computeRoster', () => {
     const [g] = groupToys(withAwards());
     const roster = computeRoster([deriveToy(g!)]);
     expect(roster).toEqual([
-      { elf: 'Tinsel', gold: 104, won: 2, passed: 1, broken: 1 },
-      { elf: 'Holly', gold: 100, won: 0, passed: 0, broken: 0 },
-      { elf: 'Sprocket', gold: 100, won: 0, passed: 0, broken: 0 },
+      { elf: 'Tinsel', gold: 104, won: 2, passed: 1, broken: 1, buildCredits: 0, builds: 0 },
+      { elf: 'Holly', gold: 100, won: 0, passed: 0, broken: 0, buildCredits: 0, builds: 0 },
+      { elf: 'Sprocket', gold: 100, won: 0, passed: 0, broken: 0, buildCredits: 0, builds: 0 },
     ]);
   });
 
