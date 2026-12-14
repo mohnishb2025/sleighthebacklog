@@ -17,9 +17,9 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 # pnpm (same version as the repo's packageManager) and the Vercel CLI (for `vercel board`).
-RUN corepack enable \
- && corepack prepare pnpm@10.28.2 --activate \
- && npm install -g vercel@69.1.0
+RUN npm install -g pnpm@10.28.2 vercel@69.1.0 \
+ && pnpm --version \
+ && vercel --version
 
 # Factory droid CLI. The installer's target folder varies, so link it onto PATH.
 RUN curl -fsSL https://app.factory.ai/cli | sh \

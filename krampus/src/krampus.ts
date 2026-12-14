@@ -354,7 +354,17 @@ export async function runLoop(deps: Deps, signal: AbortSignal): Promise<void> {
       // `claim --ready` can answer nothing_ready while the list shows ready playtests (seen for wishes made in the
       // live Workshop form). Fall back to a listed ready playtest and claim it by id.
       const ready = await deps.board.listTasks(deps.config.channel, { state: 'ready', label: 'kind=playtest', limit: 10 });
-      const next = ready.at(-1);
+      // A playtest is briefly "ready" between being created and being told to wait for its build. Only take one
+      // whose build task has completed, so there is a preview to play.
+      let next: BoardMessage | undefined;
+      for (const candidate of [...ready].reverse()) {
+        const buildId = candidate.labels.toy;
+        if (!buildId) continue;
+        if ((await deps.board.read(buildId)).message.task?.state === 'completed') {
+          next = candidate;
+          break;
+        }
+      }
       if (next) {
         const outcome = await playOnce(deps, next.id);
         log(PROFILE, `${next.id}: ${outcome.status}`);
